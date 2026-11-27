@@ -21,10 +21,11 @@ function realResponse(path) {
   return fakeResponse({ contentType: typeFor(path), body: path.endsWith(".html") ? APP_HTML : "x" });
 }
 
-function fakeResponse({ ok = true, type = "basic", redirected = false, contentType = "text/css", url = "https://jobs.test/static/x", body = "x" } = {}) {
+function fakeResponse({ ok = true, status = 200, type = "basic", redirected = false, contentType = "text/css", url = "https://jobs.test/static/x", body = "x" } = {}) {
   return {
     text: async () => body,
     ok,
+    status,
     type,
     redirected,
     url,
@@ -67,7 +68,7 @@ function load(respond, { failPutAt = 0 } = {}) {
     fetched.push(path);
     return respond(path);
   };
-  vm.runInNewContext(SOURCE, { self, caches, fetch, URL, Promise, Error });
+  vm.runInNewContext(SOURCE, { self, caches, fetch, URL, Promise, Error, Response, Date });
   const install = () => {
     let pending;
     listeners.install({ waitUntil: (p) => { pending = p; } });
@@ -177,4 +178,36 @@ test("every module the app imports is precached", () => {
   assert.ok(modules.includes("scan-run.js"));
   const shell = shellPaths();
   for (const name of modules) assert.ok(shell.includes(`/static/${name}`), name);
+});
+
+const CALLBACK = "/outpost.goauthentik.io/callback?X-authentik-auth-callback=true&code=abc&state=xyz";
+
+function navigate(sw, path) {
+  let reply;
+  sw.listeners.fetch({ request: { method: "GET", url: "https://jobs.test" + path, mode: "navigate" }, respondWith: (p) => { reply = p; } });
+  return reply;
+}
+
+test("a rejected auth callback sends the tab home", async () => {
+  const sw = load(() => fakeResponse({ ok: false, status: 400, contentType: "text/plain" }));
+  const reply = await navigate(sw, CALLBACK);
+  assert.equal(reply.status, 302);
+  assert.equal(reply.headers.get("Location"), "https://jobs.test/");
+});
+
+test("a working auth callback passes through untouched", async () => {
+  const redirect = fakeResponse({ ok: false, status: 0, type: "opaqueredirect" });
+  const sw = load(() => redirect);
+  assert.equal(await navigate(sw, CALLBACK), redirect);
+});
+
+test("a second rejected callback right away is not rescued again", async () => {
+  const sw = load(() => fakeResponse({ ok: false, status: 400, contentType: "text/plain" }));
+  assert.equal((await navigate(sw, CALLBACK)).status, 302);
+  assert.equal((await navigate(sw, CALLBACK)).status, 400);
+});
+
+test("a server error on the callback is left alone", async () => {
+  const sw = load(() => fakeResponse({ ok: false, status: 502, contentType: "text/plain" }));
+  assert.equal((await navigate(sw, CALLBACK)).status, 502);
 });

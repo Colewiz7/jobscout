@@ -115,12 +115,30 @@ async function networkFirst(request, fallback) {
   }
 }
 
+// Authentik's outpost answers its login callback with a 400 when the outpost
+// session cookie changed mid-login, which happens when a stale tab's
+// background fetches hit the outpost while the tab reloads to sign back in.
+// Authentik itself is signed in by then, so a fresh trip through "/" finishes
+// in one hop. Throttled so a broken outpost cannot loop the tab.
+const AUTH_CALLBACK = "/outpost.goauthentik.io/callback";
+let lastCallbackRescue = 0;
+
+async function rescueCallback(request) {
+  const response = await fetch(request);
+  if (response.status < 400 || response.status >= 500) return response;
+  if (Date.now() - lastCallbackRescue < 30000) return response;
+  lastCallbackRescue = Date.now();
+  return Response.redirect(new URL("/", self.location.origin).href, 302);
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (request.mode === "navigate") {
+  if (request.mode === "navigate" && url.pathname === AUTH_CALLBACK) {
+    event.respondWith(rescueCallback(request));
+  } else if (request.mode === "navigate") {
     event.respondWith(networkFirst(request, "/static/index.html"));
   } else if (isCachedRead(url)) {
     event.respondWith(networkFirst(request));
