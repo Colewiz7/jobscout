@@ -2774,6 +2774,74 @@ body > .visually-hidden {
   gap: var(--s-1);
 }
 
+/* --- saved for later --- */
+
+.saved-section {
+  margin-top: var(--s-12);
+}
+
+.saved-heading {
+  margin-bottom: var(--s-4);
+}
+
+.saved-heading h2 {
+  margin: 0;
+  font: 400 22px/1.25 var(--font-serif);
+}
+
+.saved-heading p {
+  margin: var(--s-1) 0 0;
+  color: var(--on-surface-variant);
+  font-size: 14px;
+}
+
+.saved-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.saved-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--outline-variant);
+}
+
+.saved-card-copy {
+  min-width: 0;
+}
+
+.saved-card-copy h3 {
+  margin: 0;
+  font: 500 15px/1.35 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.saved-card-copy p {
+  margin: var(--s-xxs) 0 0;
+  overflow: hidden;
+  color: var(--on-surface-variant);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.saved-card-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+
+@media (max-width: 480px) {
+  .saved-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .queue-skeleton {
   width: 100%;
   min-height: 320px;

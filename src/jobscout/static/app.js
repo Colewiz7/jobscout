@@ -1379,6 +1379,46 @@ function queueCard(job, index, count) {
   </article>`;
 }
 
+function savedJobs() {
+  return state.jobs.filter((job) => job.status === "saved").sort((left, right) =>
+    (left.deadline || "9999-12-31").localeCompare(right.deadline || "9999-12-31")
+    || String(left.company).localeCompare(String(right.company)));
+}
+
+function savedCard(job) {
+  const key = escapeHtml(job.dedupe_key);
+  const deadline = deadlineLabel(job.deadline);
+  const where = [job.company, job.location].filter(Boolean).map(escapeHtml).join(" · ");
+  return `<article class="saved-card" data-saved-key="${key}"><div class="saved-card-copy"><h3>${roleLinkMarkup(job.dedupe_key, job.title)}</h3><p>${where}</p>${deadline ? `<p class="saved-deadline">Deadline ${escapeHtml(deadline)}</p>` : ""}</div><div class="saved-card-actions"><button class="tonal-button interactive" type="button" data-saved-queue="${key}">Back to queue</button><button class="text-button interactive" type="button" data-saved-hide="${key}" aria-label="Remove, ${escapeHtml(job.title)}">Remove</button></div></article>`;
+}
+
+function savedSectionMarkup() {
+  const saved = savedJobs();
+  if (!saved.length) return "";
+  const count = new Intl.NumberFormat().format(saved.length);
+  return `<section class="saved-section" aria-labelledby="saved-title"><div class="saved-heading"><h2 id="saved-title" tabindex="-1">Saved for later</h2><p>${count} ${saved.length === 1 ? "role" : "roles"} set aside. Queue one when you're ready for it.</p></div><div class="saved-list">${saved.map(savedCard).join("")}</div></section>`;
+}
+
+async function queueSavedJob(key) {
+  const job = state.jobs.find((item) => item.dedupe_key === key);
+  if (!job || state.pending.has(key)) return;
+  const previous = job.status;
+  job.status = "queued";
+  renderQueue();
+  try {
+    job.status = (await patchJob(job, "queued")).status;
+    jobsWriteLanded();
+    offerUndoSnackbar("Back in the queue.", [key], async () => {
+      try { job.status = (await patchJob(job, previous)).status; renderQueue(); showSnackbar("Saved for later again."); }
+      catch (error) { showSnackbar(error.message || "Couldn't undo."); }
+    });
+  } catch (error) {
+    job.status = previous;
+    renderQueue();
+    showSnackbar(`${error.message} Change undone.`);
+  }
+}
+
 function renderQueue({ focus = false } = {}) {
   document.title = "Queue · JobSeer";
   if (state.error) {
@@ -1388,7 +1428,7 @@ function renderQueue({ focus = false } = {}) {
   } else {
     const jobs = queueJobs();
     const held = heldRowSelect();
-    routeView.innerHTML = `<section class="queue-page" aria-labelledby="queue-title"><header class="queue-heading"><div><h1 id="queue-title" tabindex="-1">Apply queue</h1><p>${jobs.length ? `${new Intl.NumberFormat().format(jobs.length)} ${jobs.length === 1 ? "role" : "roles"}, ordered for a focused pass.` : "Your next application session starts here."}</p></div>${jobs.length ? `<button class="filled-button interactive" type="button" data-start-session ${state.sessionStarting ? 'aria-disabled="true" aria-busy="true"' : ""}>${state.sessionStarting ? "Checking postings…" : "Start session"}</button>` : ""}</header>${jobs.length ? `<div class="queue-list" aria-label="Queued jobs">${jobs.map((job, index) => queueCard(job, index, jobs.length)).join("")}</div>` : `<div class="empty-state"><h2>Queue a role worth your time.</h2><p>Jobs you queue from Inbox will wait here in deadline order.</p><a class="tonal-button interactive" href="/inbox" data-route>Find roles</a></div>`}</section>`;
+    routeView.innerHTML = `<section class="queue-page" aria-labelledby="queue-title"><header class="queue-heading"><div><h1 id="queue-title" tabindex="-1">Apply queue</h1><p>${jobs.length ? `${new Intl.NumberFormat().format(jobs.length)} ${jobs.length === 1 ? "role" : "roles"}, ordered for a focused pass.` : "Your next application session starts here."}</p></div>${jobs.length ? `<button class="filled-button interactive" type="button" data-start-session ${state.sessionStarting ? 'aria-disabled="true" aria-busy="true"' : ""}>${state.sessionStarting ? "Checking postings…" : "Start session"}</button>` : ""}</header>${jobs.length ? `<div class="queue-list" aria-label="Queued jobs">${jobs.map((job, index) => queueCard(job, index, jobs.length)).join("")}</div>` : `<div class="empty-state"><h2>Queue a role worth your time.</h2><p>Jobs you queue from Inbox will wait here in deadline order.</p><a class="tonal-button interactive" href="/inbox" data-route>Find roles</a></div>`}${savedSectionMarkup()}</section>`;
     syncRowSelection("queue");
     if (held && !focus) focusRowSelect("queue", held);
   }
@@ -2455,7 +2495,7 @@ async function removeFromQueue(key) {
   try {
     const result = await patchJob(job, "saved");
     job.status = result.status;
-    offerUndoSnackbar("Moved to Saved.", [key], async () => {
+    offerUndoSnackbar("Saved for later.", [key], async () => {
       try { const restored = await patchJob(job, previous); job.status = restored.status; refreshJobView(); showSnackbar("Back in the queue."); }
       catch (error) { showSnackbar(error.message || "Couldn't restore the queued job."); }
     });
@@ -2606,11 +2646,11 @@ function hideCopy(jobs) {
   };
 }
 
-async function hideJobs(keys, { trigger = null, focus = null } = {}) {
+async function hideJobs(keys, { trigger = null, focus = null, confirmed = false } = {}) {
   const known = (key) => state.jobs.find((job) => job.dedupe_key === key) || state.trackerData?.applications?.find((job) => job.dedupe_key === key);
   const jobs = keys.map(known).filter(Boolean);
   if (!jobs.length || jobs.some((job) => state.pending.has(job.dedupe_key))) return;
-  if (!await confirmDelete({ ...hideCopy(jobs), action: "Hide", trigger })) return;
+  if (!confirmed && !await confirmDelete({ ...hideCopy(jobs), action: "Hide", trigger })) return;
   const hidden = new Set(jobs.map((job) => job.dedupe_key));
   const removed = { jobs: state.jobs.filter((job) => hidden.has(job.dedupe_key)), tracked: (state.trackerData?.applications || []).filter((job) => hidden.has(job.dedupe_key)) };
   const nextKey = hidden.has(state.selectedKey) ? nextKeyAfter([...hidden]) : state.selectedKey;
@@ -2832,7 +2872,7 @@ function applySessionMarkup(job) {
     : `<aside class="session-review" id="session-posting-review" aria-label="Posting review"><h2>Posting review</h2>${overviewMarkup(job)}${atGlanceMarkup(job)}${descriptionMarkup(job, { compact: true })}</aside>`;
   const siteWarning = job.nonpublic_site ? `<p class="company-warning"><span aria-hidden="true">!</span>${job.public_apply_url ? "Apply opens the verified public posting." : "No public apply link verified. Find this role on the employer’s public careers site."}</p>` : "";
   const uncertain = job.liveness_status === "unknown" ? `<p class="company-warning"><span aria-hidden="true">?</span>Couldn’t confirm this posting is open: ${escapeHtml(job.liveness_evidence || "the provider did not respond")}. Check before submitting.</p>` : "";
-  return `<section class="apply-session${state.quickFillEnabled ? "" : " apply-session--review"}" aria-labelledby="session-job-title"><header class="session-header"><div><strong>${escapeHtml(progress)}</strong><span id="session-elapsed">${elapsedLabel()}</span><span id="session-precheck" role="status">${escapeHtml(precheckLabel(session))}</span></div><div><button class="text-button interactive" type="button" data-session-previous ${session.index === 0 ? "disabled" : ""}>Previous</button>${recordedAs(session, job.dedupe_key) ? '<button class="text-button interactive" type="button" data-session-next>Next</button>' : '<button class="text-button interactive" type="button" data-session-skip>Skip</button>'}<button class="text-button interactive" type="button" data-session-end>End session</button></div></header><div class="session-columns"><main class="session-job"><div class="session-identity">${companyLogoMarkup(job.company, "detail-company-logo")}<div><p class="session-company">${escapeHtml(job.company)}</p><h1 id="session-job-title" tabindex="-1">${escapeHtml(job.title)}</h1></div></div><dl class="session-facts">${sessionLocationFact(job.location)}${factItem("Pay", queuePayValue(job))}${factItem("Term", job.terms)}${factItem("Deadline", deadlineLabel(job.deadline))}${factItem("Posted", formatDate(job.first_seen))}</dl>${siteWarning}${uncertain}<div class="session-primary-action">${sessionPromptMarkup(job)}</div><section><h2>Requirements preview</h2>${sessionRequirements(job)}</section>${state.quickFillEnabled ? overviewMarkup(job) + descriptionMarkup(job, { compact: true }) : ""}</main>${quickFill}</div></section>`;
+  return `<section class="apply-session${state.quickFillEnabled ? "" : " apply-session--review"}" aria-labelledby="session-job-title"><header class="session-header"><div><strong>${escapeHtml(progress)}</strong><span id="session-elapsed">${elapsedLabel()}</span><span id="session-precheck" role="status">${escapeHtml(precheckLabel(session))}</span></div><div><button class="text-button interactive" type="button" data-session-previous ${session.index === 0 ? "disabled" : ""}>Previous</button>${recordedAs(session, job.dedupe_key) ? '<button class="text-button interactive" type="button" data-session-next>Next</button>' : '<button class="text-button interactive" type="button" data-session-skip>Skip</button>'}${recordedAs(session, job.dedupe_key) === "applied" ? "" : '<button class="text-button interactive" type="button" data-session-save-later>Save for later</button><button class="text-button interactive" type="button" data-session-remove>Remove</button>'}<button class="text-button interactive" type="button" data-session-end>End session</button></div></header><div class="session-columns"><main class="session-job"><div class="session-identity">${companyLogoMarkup(job.company, "detail-company-logo")}<div><p class="session-company">${escapeHtml(job.company)}</p><h1 id="session-job-title" tabindex="-1">${escapeHtml(job.title)}</h1></div></div><dl class="session-facts">${sessionLocationFact(job.location)}${factItem("Pay", queuePayValue(job))}${factItem("Term", job.terms)}${factItem("Deadline", deadlineLabel(job.deadline))}${factItem("Posted", formatDate(job.first_seen))}</dl>${siteWarning}${uncertain}<div class="session-primary-action">${sessionPromptMarkup(job)}</div><section><h2>Requirements preview</h2>${sessionRequirements(job)}</section>${state.quickFillEnabled ? overviewMarkup(job) + descriptionMarkup(job, { compact: true }) : ""}</main>${quickFill}</div></section>`;
 }
 
 function sessionSummaryMarkup() {
@@ -2874,7 +2914,12 @@ function renderApplySession({ focus = false } = {}) {
   if (session.keys.includes(routeKey)) session.index = routeIndex(session, routeKey);
   const key = session.keys[session.index];
   const job = state.jobs.find((candidate) => candidate.dedupe_key === key);
-  if (!job) { endApplySession({ offerUndo: false }); return; }
+  if (!job) {
+    // removed or hidden since the session started: move on, do not end it
+    const next = session.keys.findIndex((candidate, at) => at > session.index && state.jobs.some((item) => item.dedupe_key === candidate));
+    if (next >= 0) showSessionJob(next); else endApplySession({ offerUndo: false });
+    return;
+  }
   state.selectedKey = key;
   if (recordedAs(session, key) === "applied") session.checkedKeys.add(key);
   routeView.innerHTML = applySessionMarkup(job);
@@ -3099,6 +3144,35 @@ async function undoSessionStep({ key, before, revision, job = null, status = "" 
   showSnackbar("Undone.");
 }
 
+// out of the queue, into Saved for later, and on to the next job
+async function saveSessionJobForLater() {
+  const session = state.applySession;
+  if (!session) return;
+  const key = session.keys[session.index];
+  const job = state.jobs.find((item) => item.dedupe_key === key);
+  if (!job || state.pending.has(key)) return;
+  try {
+    job.status = (await patchJob(job, "saved")).status;
+  } catch (error) {
+    showSnackbar(error.message || "Couldn't save it for later.");
+    return;
+  }
+  jobsWriteLanded();
+  await recordSessionStep(key, "skipped", { reason: "Saved for later", message: "Saved for later. It waits under Saved for later on the Queue page.", offerUndo: false });
+}
+
+async function removeSessionJob(trigger) {
+  const session = state.applySession;
+  if (!session) return;
+  const key = session.keys[session.index];
+  const job = state.jobs.find((item) => item.dedupe_key === key);
+  if (!job || state.pending.has(key)) return;
+  if (!await confirmDelete({ ...hideCopy([job]), action: "Remove", trigger })) return;
+  // step past it first: hiding takes it out of state.jobs
+  await recordSessionStep(key, "skipped", { reason: "Removed", message: "", offerUndo: false });
+  hideJobs([key], { confirmed: true });
+}
+
 function advanceApplySession() {
   const session = state.applySession;
   if (!session) return;
@@ -3109,7 +3183,9 @@ function advanceApplySession() {
 function stepApplySession(delta) {
   const session = state.applySession;
   if (!session) return;
-  const index = session.index + delta;
+  let index = session.index + delta;
+  // pass over jobs removed during the session, in the direction of travel
+  while (index >= 0 && index < session.keys.length && !state.jobs.some((job) => job.dedupe_key === session.keys[index])) index += delta;
   if (index < 0) return;
   if (index >= session.keys.length) endApplySession();
   else showSessionJob(index);
@@ -6487,6 +6563,17 @@ document.addEventListener("click", (event) => {
   if (event.target.closest("[data-session-next]")) { stepApplySession(1); return; }
   if (event.target.closest("[data-session-reload]")) { state.sessionLoad = ""; renderApplySession({ focus: true }); return; }
   if (event.target.closest("[data-session-end]")) { endApplySession(); return; }
+  if (event.target.closest("[data-session-save-later]")) { saveSessionJobForLater(); return; }
+  const sessionRemove = event.target.closest("[data-session-remove]");
+  if (sessionRemove) { removeSessionJob(sessionRemove); return; }
+  const savedQueue = event.target.closest("[data-saved-queue]");
+  if (savedQueue) { queueSavedJob(savedQueue.dataset.savedQueue); return; }
+  const savedHide = event.target.closest("[data-saved-hide]");
+  if (savedHide) {
+    const key = savedHide.dataset.savedHide;
+    hideJobs([key], { trigger: savedHide, focus: focusAfterRemoval(savedJobs().map((job) => job.dedupe_key), [key], ".saved-card", "data-saved-key", "#saved-title, #queue-title") });
+    return;
+  }
   const row = event.target.closest(".job-row[data-job-key]");
   if (row) { handleRowSelection(row, event); return; }
   const companyRole = event.target.closest(".company-role[data-job-key]");

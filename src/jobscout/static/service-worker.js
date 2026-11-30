@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE = "jobseer-reads-v34";
+const CACHE = "jobseer-reads-v35";
 const SHELL = [
   "/static/index.html",
   "/static/app.css",
