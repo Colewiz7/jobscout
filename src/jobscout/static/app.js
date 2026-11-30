@@ -3057,7 +3057,7 @@ async function openSessionApplication() {
   const session = state.applySession;
   const job = session && state.jobs.find((candidate) => candidate.dedupe_key === session.keys[session.index]);
   if (!job || !session.checkedKeys.has(job.dedupe_key) || !applicationUrl(job) || session.awaitingReturn) return;
-  window.open(applicationUrl(job), "_blank", "noopener");
+  openInNewTab(applicationUrl(job));
   const previous = job.status;
   job.status = "applying";
   session.awaitingReturn = "waiting";
@@ -3424,6 +3424,21 @@ function templateValue(body, job = currentJob()) {
 
 function cloneJson(value) {
   return JSON.parse(JSON.stringify(value));
+}
+
+// A plain new tab in every browser. window.open with a features string, even
+// just "noopener", reads as a popup request to Firefox and its forks, and Zen
+// shows popups as a small floating window instead of a tab.
+function openInNewTab(url) {
+  if (!url) return;
+  const link = document.createElement("a");
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
 }
 
 function safeHttpsUrl(value) {
@@ -5758,7 +5773,7 @@ function dismissSelectedCompanies() {
 
 function applyToJob(job) {
   if (jobHasActiveBlocker(job)) { showSnackbar("Override the eligibility verdict before applying."); return; }
-  window.open(applicationUrl(job), "_blank", "noopener");
+  openInNewTab(applicationUrl(job));
   performDecision("applying", "Opened", [job.dedupe_key]);
 }
 
@@ -6254,7 +6269,7 @@ const objectMenus = [
     items: [
       { label: "Open", when: (c) => !c.bulk, run: (c) => selectJob(c.key, { focusDetail: true }) },
       { label: "Apply now", shortcut: "a", when: (c) => !c.bulk && applicationUrl(c.job), disabled: (c) => jobHasActiveBlocker(c.job), run: (c) => applyToJob(c.job) },
-      { label: "Open original posting", when: (c) => !c.bulk && c.job.url, run: (c) => window.open(c.job.url, "_blank", "noopener") },
+      { label: "Open original posting", when: (c) => !c.bulk && c.job.url, run: (c) => openInNewTab(c.job.url) },
       { label: "Open company", when: (c) => !c.bulk, run: (c) => navigate(`/companies/${encodeURIComponent(c.job.company)}`) },
       { label: "Edit posting…", when: (c) => !c.bulk, run: (c) => editPosting(c.key, { focusBack: recordFocus(`#job-list-layer .job-row[data-job-key="${CSS.escape(c.key)}"]`, ".inbox-list h1") }) },
       { label: "Override eligibility…", when: (c) => !c.bulk && jobHasActiveBlocker(c.job), run: (c) => overrideEligibility(c.key) },
@@ -6285,7 +6300,7 @@ const objectMenus = [
       { label: "Move down", disabled: (c) => c.index === c.count - 1, run: (c) => reorderQueue(c.key, c.index + 1) },
       { label: "Move to top", disabled: (c) => c.index === 0, run: (c) => reorderQueue(c.key, 0) },
       { label: "Move to bottom", disabled: (c) => c.index === c.count - 1, run: (c) => reorderQueue(c.key, c.count - 1) },
-      { label: "Open original posting", when: (c) => c.job.url, run: (c) => window.open(c.job.url, "_blank", "noopener") },
+      { label: "Open original posting", when: (c) => c.job.url, run: (c) => openInNewTab(c.job.url) },
       { label: "Open company", run: (c) => navigate(`/companies/${encodeURIComponent(c.job.company)}`) },
       { label: "Edit posting…", run: (c) => editPosting(c.key, { focusBack: recordFocus(`.queue-card[data-queue-key="${CSS.escape(c.key)}"]`, "#queue-title") }) },
       ...copyFieldItems,
@@ -6328,7 +6343,7 @@ const objectMenus = [
     },
     items: [
       { label: "Email", when: (c) => c.contact.email, run: (c) => { window.location.href = `mailto:${encodeURIComponent(c.contact.email)}`; } },
-      { label: "Open LinkedIn", when: (c) => safeHttpsUrl(c.contact.linkedin_url), run: (c) => window.open(safeHttpsUrl(c.contact.linkedin_url), "_blank", "noopener") },
+      { label: "Open LinkedIn", when: (c) => safeHttpsUrl(c.contact.linkedin_url), run: (c) => openInNewTab(safeHttpsUrl(c.contact.linkedin_url)) },
       { label: "Edit…", divider: true, run: (c) => editContact(c.contact) },
       { label: "Delete", danger: true, divider: true, run: (c) => deleteContact(c.contact) },
     ],
@@ -6359,7 +6374,7 @@ const objectMenus = [
       return link && { link };
     },
     items: [
-      { label: "Open link", when: (c) => linkHref(c.link.url), run: (c) => window.open(linkHref(c.link.url), "_blank", "noopener") },
+      { label: "Open link", when: (c) => linkHref(c.link.url), run: (c) => openInNewTab(linkHref(c.link.url)) },
       { label: "Edit…", run: (c) => editLink(c.link) },
       { label: "Delete", danger: true, divider: true, run: (c) => deleteLink(c.link) },
     ],
@@ -6494,7 +6509,7 @@ function handleGlobalKeydown(event) {
     if (key === "a") {
       const job = state.jobs.find((candidate) => candidate.dedupe_key === state.selectedKey);
       if (jobHasActiveBlocker(job)) { event.preventDefault(); showSnackbar("Override the eligibility verdict before applying."); return; }
-      if (job && applicationUrl(job)) { event.preventDefault(); window.open(applicationUrl(job), "_blank", "noopener"); performDecision("applying", "Opened"); }
+      if (job && applicationUrl(job)) { event.preventDefault(); openInNewTab(applicationUrl(job)); performDecision("applying", "Opened"); }
       return;
     }
   }
@@ -6612,7 +6627,7 @@ document.addEventListener("click", (event) => {
   if (moveToQueue) { setTrackerStatus(moveToQueue.dataset.moveToQueue, "queued"); return; }
   if (event.target.closest("[data-open-posting]")) {
     const job = currentJob();
-    if (job && applicationUrl(job)) window.open(applicationUrl(job), "_blank", "noopener");
+    if (job && applicationUrl(job)) openInNewTab(applicationUrl(job));
     return;
   }
   const statusAction = event.target.closest("[data-status-action]");
@@ -6620,7 +6635,7 @@ document.addEventListener("click", (event) => {
   const apply = event.target.closest("[data-apply-now]");
   if (apply && apply.getAttribute("aria-disabled") !== "true") {
     const job = state.jobs.find((candidate) => candidate.dedupe_key === state.selectedKey);
-    if (job && applicationUrl(job)) { window.open(applicationUrl(job), "_blank", "noopener"); performDecision("applying", "Opened"); }
+    if (job && applicationUrl(job)) { openInNewTab(applicationUrl(job)); performDecision("applying", "Opened"); }
     return;
   }
   const rowBox = event.target.closest("[data-row-select]");
