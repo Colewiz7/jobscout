@@ -34,6 +34,13 @@ jobs:
           JOBSCOUT_TEST_DSN: postgresql://postgres:test@localhost:5432/jobscout
         run: pytest -v
       - run: node --test tests/test_highlights.mjs
+      # The Jobseer bridge has its own tests and dependencies (mcp, pyjwt).
+      # Without this step a bump that breaks it, like mcp 2, still goes green.
+      - name: bridge tests
+        working-directory: bridge
+        run: |
+          pip install './[test]'
+          pytest -q
 
   image:
     needs: test
