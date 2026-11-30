@@ -320,10 +320,12 @@ def _amazon(fetcher, slug: str, company: str, terms=()):
 # them publishes a sitemap listing each job, and each job page carries
 # schema.org JobPosting. So the whole source is readable without a browser:
 # one sitemap, then a detail fetch only for the slugs that could plausibly
-# qualify. A board here is the careers host.
+# qualify. A board here is the careers host, plus the locale path when the
+# site has one (careers.cisco.com/global/en).
 PHENOM_SITEMAP = "https://{host}/sitemap.xml"
 PHENOM_DETAIL_PAUSE = 0.4          # these are somebody's careers site
 PHENOM_MAX_DETAILS = 40            # a ceiling on one board's share of a run
+PHENOM_MAX_SITEMAPS = 10           # children of a sitemap index; Cisco has 3
 _LOC = re.compile(r"<loc>\s*([^<]+?)\s*</loc>", re.I)
 _JOB_SLUG = re.compile(r"/job/[^/]+/([^/?#]+)")
 # Deliberately looser than the real filter. A slug is truncated and stripped of
@@ -335,6 +337,44 @@ _SLUG_HINT = re.compile(
     r"intern|co-?op|technician|administrat",
     re.I,
 )
+# With more candidates than PHENOM_MAX_DETAILS (Cisco lists ~900), these are
+# opened first. Level outranks everything because the filters drop anything
+# that is not a co-op or internship; then the work itself; then a slug that
+# says it is in the US, which only some sites write.
+_SLUG_STRONG = re.compile(
+    r"devops|devsecops|reliab|platform|infra|cloud|network|sysadmin|kubernetes|data-?cent", re.I
+)
+_SLUG_LEVEL = re.compile(r"intern(?!al|ation)|co-?op", re.I)   # not Internal Audit
+_SLUG_US = re.compile(r"united-states|(?:^|-)usa?(?:-|$)", re.I)
+
+
+def _phenom_rank(url: str) -> int:
+    slug = (_JOB_SLUG.search(url) or [None, ""])[1]
+    return 4 * bool(_SLUG_LEVEL.search(slug)) + 2 * bool(_SLUG_STRONG.search(slug)) + bool(_SLUG_US.search(slug))
+
+
+def _phenom_job_urls(fetcher, slug: str) -> list[str] | None:
+    """Every <loc> in the sitemap, following a sitemap index one level down.
+
+    None when the sitemap or any child did not answer: a partial list must not
+    look like a board where the rest of the jobs closed.
+    """
+    sitemap = fetcher.get_text(PHENOM_SITEMAP.format(host=slug))
+    if sitemap is None:
+        return None
+    if "<sitemapindex" not in sitemap:
+        return _LOC.findall(sitemap)
+    host = slug.split("/", 1)[0].casefold()
+    urls = []
+    for child in _LOC.findall(sitemap)[:PHENOM_MAX_SITEMAPS]:
+        # only the board's own host, never wherever an index points
+        if (urllib.parse.urlsplit(child).hostname or "").casefold() != host:
+            continue
+        text = fetcher.get_text(child)
+        if text is None:
+            return None
+        urls.extend(_LOC.findall(text))
+    return urls
 
 
 def _phenom_jsonld(html: str) -> dict | None:
@@ -373,19 +413,20 @@ def _phenom_age(value: str) -> int | None:
 
 
 def _phenom(fetcher, slug: str, company: str, terms=()):
-    sitemap = fetcher.get_text(PHENOM_SITEMAP.format(host=slug))
-    if sitemap is None:
+    listed = _phenom_job_urls(fetcher, slug)
+    if listed is None:
         # Same rule as a malformed Workday spec: a board that did not answer
         # must not look like a board that answered with nothing.
         log.warning("phenom %s: sitemap did not answer, treating as absent", slug)
         return None
 
-    urls = [u for u in _LOC.findall(sitemap) if "/job/" in u]
+    urls = [u for u in listed if "/job/" in u]
     candidates = []
     for url in urls:
         found = _JOB_SLUG.search(url)
         if found and _SLUG_HINT.search(found.group(1)):
             candidates.append(url)
+    candidates.sort(key=_phenom_rank, reverse=True)   # stable within a rank
     log.info("phenom %s: %d jobs listed, %d worth opening", slug, len(urls), len(candidates))
 
     now = datetime.datetime.now(datetime.timezone.utc)

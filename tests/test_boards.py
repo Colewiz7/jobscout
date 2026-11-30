@@ -559,3 +559,43 @@ def test_amazon_skips_a_job_without_an_id_or_path(monkeypatch):
     postings, fetched = fetch(fetcher, {"amazon": ("devops intern",)}, None)
     assert postings == []
     assert fetched == {("amazon", "devops intern")}  # board answered, zero rows
+
+
+def test_phenom_follows_a_sitemap_index_on_its_own_host_only():
+    from jobscout.sources import boards as module
+
+    index = """<?xml version="1.0"?><sitemapindex>
+      <sitemap><loc>https://careers.cisco.com/global/en/sitemap1.xml</loc></sitemap>
+      <sitemap><loc>https://elsewhere.example.com/sitemap.xml</loc></sitemap>
+    </sitemapindex>"""
+    child = """<?xml version="1.0"?><urlset>
+      <url><loc>https://careers.cisco.com/global/en/job/CIS1EXTERNAL/Site-Reliability-Engineer</loc></url>
+    </urlset>"""
+
+    class Fetcher:
+        def __init__(self, pages):
+            self.pages, self.asked = pages, []
+
+        def get_text(self, url):
+            self.asked.append(url)
+            return self.pages.get(url)
+
+    pages = {"https://careers.cisco.com/global/en/sitemap.xml": index,
+             "https://careers.cisco.com/global/en/sitemap1.xml": child}
+    fetcher = Fetcher(pages)
+    assert module._phenom_job_urls(fetcher, "careers.cisco.com/global/en") == [
+        "https://careers.cisco.com/global/en/job/CIS1EXTERNAL/Site-Reliability-Engineer"]
+    assert "https://elsewhere.example.com/sitemap.xml" not in fetcher.asked
+    # a child that does not answer makes the whole board absent
+    del pages["https://careers.cisco.com/global/en/sitemap1.xml"]
+    assert module._phenom_job_urls(Fetcher(pages), "careers.cisco.com/global/en") is None
+
+
+def test_phenom_opens_the_most_relevant_slugs_first():
+    from jobscout.sources.boards import _phenom_rank
+
+    urls = ["https://x/job/1/Sales-Engineer", "https://x/job/2/Cloud-Platform-Engineer", "https://x/job/3/Finance-Intern",
+            "https://x/job/4/Network-Intern", "https://x/job/5/Network-Intern-United-States", "https://x/job/6/Internal-Audit"]
+    assert sorted(urls, key=_phenom_rank, reverse=True)[:4] == [
+        "https://x/job/5/Network-Intern-United-States", "https://x/job/4/Network-Intern",
+        "https://x/job/3/Finance-Intern", "https://x/job/2/Cloud-Platform-Engineer"]
