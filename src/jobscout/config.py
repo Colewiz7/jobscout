@@ -62,6 +62,10 @@ class Config:
     boards: dict[str, tuple[str, ...]]
     workday_search_terms: tuple[str, ...]
     board_companies: dict[str, dict[str, str]]
+    # Career Connect alerts come from saved searches, so their titles may be
+    # any tech role rather than only infrastructure. None keeps them on the
+    # same title test as everything else.
+    careerconnect_title: re.Pattern | None = None
 
     @classmethod
     def load(cls, path: str | os.PathLike | None = None) -> "Config":
@@ -90,4 +94,9 @@ class Config:
             board_companies={
                 k: dict(v or {}) for k, v in (raw.get("board_companies") or {}).items()
             },
+            careerconnect_title=(
+                re.compile(raw["careerconnect_title_pattern"], re.I)
+                if raw.get("careerconnect_title_pattern")
+                else None
+            ),
         )

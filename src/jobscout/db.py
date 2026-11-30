@@ -337,6 +337,59 @@ def upsert_open(conn: psycopg.Connection, postings: list[Posting], held: dict[st
     return after - before
 
 
+HELD_PREFIX = "Held back: "
+
+
+def held_postings(conn: psycopg.Connection) -> list[dict]:
+    """Postings archived on arrival by the filters and never touched since.
+
+    One row per job (its newest copy). A job someone moved by hand, or hid,
+    has a different status or a hidden copy and is left alone.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select distinct on (p.dedupe_key)
+                   p.dedupe_key, p.source, p.company, p.title, p.location, p.url,
+                   p.terms, p.board, p.remote, s.notes
+              from application_states s
+              join postings p on p.dedupe_key = s.dedupe_key
+             where s.status = 'archived'
+               and s.notes like %s
+               and not exists (select 1 from postings h
+                                where h.dedupe_key = s.dedupe_key and h.hidden_by is not null)
+             order by p.dedupe_key, p.last_seen desc
+            """,
+            (HELD_PREFIX + "%",),
+        )
+        return cur.fetchall()
+
+
+def release_held(conn: psycopg.Connection, dedupe_keys: list[str]) -> list[str]:
+    """Move held jobs back to the inbox as new. They stay notified, so a
+    release never turns into a burst of pushes."""
+    if not dedupe_keys:
+        return []
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            update application_states
+               set status = 'new', notes = '', updated_at = now()
+             where dedupe_key = any(%s) and status = 'archived' and notes like %s
+            returning dedupe_key
+            """,
+            (list(dedupe_keys), HELD_PREFIX + "%"),
+        )
+        released = [row["dedupe_key"] for row in cur.fetchall()]
+        for key in released:
+            cur.execute(
+                "insert into application_status_history (dedupe_key, from_status, to_status) values (%s, 'archived', 'new')",
+                (key,),
+            )
+    conn.commit()
+    return released
+
+
 def _hold(cur, held: dict[str, str]) -> int:
     # archived with a reason, never pushed
     if not held:
@@ -350,7 +403,7 @@ def _hold(cur, held: dict[str, str]) -> int:
             on conflict (dedupe_key) do nothing
             returning dedupe_key
             """,
-            (key, "Held back: " + reason),
+            (key, HELD_PREFIX + reason),
         )
         if cur.fetchone() is None:
             continue

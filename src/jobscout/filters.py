@@ -302,10 +302,44 @@ def rank(rows, config: Config) -> list:
             for key, (_, row) in ordered]
 
 
+# What a company-wide program posting is made of once the company is gone:
+# "Co-ops @ Apple (Spring-Summer 2027)", "Spring/Summer 2027 Co-ops at APPLE!"
+_PROGRAM_WORDS = re.compile(
+    r"\b(?:co-?ops?|intern(?:ship)?s?|programs?|students?|undergrad(?:uate)?s?|opportunit(?:y|ies)"
+    r"|at|and|the|for|our|spring|summer|fall|autumn|winter|\d{2,4})\b",
+    re.I,
+)
+
+
+def _program_posting(title: str, company: str) -> bool:
+    """True when the title names no role at all, only that the company takes co-ops."""
+    rest = title or ""
+    for word in re.findall(r"[A-Za-z0-9]+", company or ""):
+        rest = re.sub(rf"\b{re.escape(word)}\b", " ", rest, flags=re.I)
+    if rest == (title or "") or not re.search(r"co-?op|intern", title or "", re.I):
+        return False
+    return not re.search(r"[A-Za-z]{2,}", _PROGRAM_WORDS.sub(" ", rest))
+
+
+def title_is_wanted(posting: Posting, config: Config) -> bool:
+    """Infrastructure for every source; any tech role for Career Connect.
+
+    Career Connect jobs arrive from searches Cole saved on purpose, and the
+    software co-ops there (Apple, Paychex, Cisco) are wanted even though the
+    big boards are only scanned for infrastructure. A company-wide program
+    posting that names no role at all ("Co-ops @ Apple") is kept there too.
+    """
+    if infra_matches(posting.title, config):
+        return True
+    if posting.source != "careerconnect" or config.careerconnect_title is None:
+        return False
+    return bool(config.careerconnect_title.search(posting.title or "")) or _program_posting(posting.title, posting.company)
+
+
 def reject_reason(posting: Posting, config: Config) -> str | None:
     if posting.source == "greenhouse" and (posting.board or "").lower() == "testnisc":
         return "test board"
-    if not infra_matches(posting.title, config):
+    if not title_is_wanted(posting, config):
         return "title is not this kind of work"
     if not posting_level_matches(posting, config):
         return "level is not early career"

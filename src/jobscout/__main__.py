@@ -356,6 +356,42 @@ def cmd_check(args) -> int:
     return 1 if failures else 0
 
 
+def cmd_release_held(args) -> int:
+    """Re-check postings the filters archived on arrival against the current
+    config, and move the ones that now pass back to the inbox.
+
+    Held postings are archived for good otherwise, so loosening a filter would
+    only ever help jobs that arrive after the change.
+    """
+    dsn = os.environ.get("DATABASE_URL")
+    if not dsn:
+        log.error("DATABASE_URL is not set")
+        return 2
+    config = Config.load(args.config)
+    conn = database.connect(dsn)
+    try:
+        rows = database.held_postings(conn)
+        passing = []
+        for row in rows:
+            posting = models.Posting(
+                source=row["source"], company=row["company"], title=row["title"],
+                location=row["location"] or "", url=row["url"] or "", terms=row["terms"] or "",
+                board=row["board"], remote=bool(row["remote"]),
+            )
+            if filters.reject_reason(posting, config) is None:
+                passing.append(row)
+        for row in passing:
+            log.info("passes now: %s | %s", row["company"], row["title"])
+        if args.dry_run:
+            log.info("held: %d, would release %d (dry run)", len(rows), len(passing))
+            return 0
+        released = database.release_held(conn, [row["dedupe_key"] for row in passing])
+        log.info("held: %d, released %d to the inbox", len(rows), len(released))
+    finally:
+        conn.close()
+    return 0
+
+
 def cmd_export(args) -> int:
     """Dump every open posting as markdown, newest first.
 
@@ -568,6 +604,8 @@ def main(argv=None) -> int:
     check_parser.add_argument("--cases", default=None, help="path to contract cases YAML")
     discover_parser = sub.add_parser("discover-boards", help="derive and probe board slugs")
     discover_parser.add_argument("-o", "--out", help="write YAML here instead of stdout")
+    release_parser = sub.add_parser("release-held", help="return held postings that now pass the filters to the inbox")
+    release_parser.add_argument("--dry-run", action="store_true", help="list what would be released and change nothing")
     export_parser = sub.add_parser("export", help="dump open postings as markdown")
     export_parser.add_argument("-o", "--out", help="write markdown here instead of stdout")
     dashboard_parser = sub.add_parser("dashboard", help="serve the application workspace")
@@ -594,6 +632,7 @@ def main(argv=None) -> int:
         "run": cmd_run,
         "discover-boards": cmd_discover,
         "export": cmd_export,
+        "release-held": cmd_release_held,
         "selftest": cmd_selftest,
         "dashboard": cmd_dashboard,
         "migrate": cmd_migrate,

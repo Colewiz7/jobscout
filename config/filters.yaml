@@ -5,7 +5,13 @@
 # A role has to look like infrastructure work. "production engineer" is Meta's
 # name for SRE; sysadmin/systems and IT-shaped titles are included because those
 # co-ops are less contested than anything labelled "DevOps intern".
-title_pattern: '^(?!.*\b(?:private infrastructure|infrastructure (?:investment|investing|finance|fund|private equity|advisory)|real assets|sales|account manager|account executive|account director|marketing|recruit\w*|customer success|product manager|business development|partner manager|solutions consultant)\b).*?(?:devops|devsecops|technolog\w*|systems? development engineer|data cent(?:er|re)|\bsre\b|site reliability|production engineer|platform|infrastructure|information technology|(?<!st\.\s)(?<!st\s)cloud|network|systems? (engineer|administrat)|sysadmin|(release|build) engineer)'
+title_pattern: '^(?!.*\b(?:private infrastructure|infrastructure (?:investment|investing|finance|fund|private equity|advisory)|real assets|sales|account manager|account executive|account director|marketing|recruit\w*|customer success|product manager|business development|partner manager|solutions consultant)\b).*?(?:dev[- ]?ops|devsecops|technolog\w*|systems? development engineer|data cent(?:er|re)|\bsre\b|site reliability|production engineer|platform|infrastructure|information technology|(?<!st\.\s)(?<!st\s)cloud|network|systems? (engineer|administrat)|sysadmin|(release|build) engineer)'
+
+# Career Connect jobs come from searches saved on purpose, so any tech role
+# there is worth seeing, software co-ops included, not just infrastructure.
+# Level, location and term still apply. Civil, structural and the like stay
+# out, which is most of what the broad co-op search brings in.
+careerconnect_title_pattern: '^(?!.*\b(?:private infrastructure|infrastructure (?:investment|investing|finance|fund|private equity|advisory)|real assets|sales|account manager|account executive|marketing|recruit\w*|customer success|business development|mba)\b).*?(?:software|develop(?:er|ment engineer)|dev[- ]?ops|devsecops|\bsre\b|site reliability|reliability engineer|cloud|infrastructure|platform|network|cyber\w*|security engineer|information security|it security|systems? (?:engineer|admin\w*|integration)|sysadmin|information technology|technolog\w*|computer|computing|firmware|embedded|automation engineer|machine learning|\bml\b|\bai\b|artificial intelligence|data (?:engineer\w*|science|scientist)|full[- ]?stack|back[- ]?end|front[- ]?end|web develop\w*|quality assurance|\bqa\b|test(?:ing)? engineer|programmer|application develop\w*)'
 
 # Matched case-SENSITIVELY, unlike everything else here. "IT Intern" is exactly
 # the kind of less-contested CIT role worth seeing, but the main pattern is

@@ -229,3 +229,41 @@ def test_keep_agrees_with_reject_reason(config):
     for changes in ({}, {"title": "Sales Intern"}, {"location": "Paris, France"}):
         posting = _posting(**changes)
         assert keep(posting, config) is (reject_reason(posting, config) is None)
+
+
+def _career_connect(title, company="Acme", source="careerconnect"):
+    return Posting(source=source, company=company, title=title,
+                   location="Rochester, New York, United States", url="https://x")
+
+
+@pytest.mark.parametrize("company,title,expected", [
+    # software co-ops from saved searches are wanted there
+    ("Paychex Inc.", "Software Engineer Intern (Spring 2027)", True),
+    ("Apple", "Software Engineering Undergrad Co-op (Spring-Summer 2027)", True),
+    ("Cisco", "Software Engineer Full-Stack / Backend I (Intern) - United States", True),
+    ("CogbiasAI", "Dev Ops Intern (Spring 2027)", True),
+    # a company-wide program that names no role
+    ("Apple", "Co-ops @ Apple (Spring-Summer 2027)", True),
+    ("Apple", "Spring/Summer 2027 Co-ops at APPLE!", True),
+    # the broad co-op search brings these in; they stay held
+    ("AECOM", "Structural Engineering Intern", False),
+    ("NYSDOT", "Civil Engineering Intern - Highways/ Roadways - Summer 2027", False),
+    ("Cisco", "Technical Sales I (Intern) - United States", False),
+    ("Cisco", "Strategy and Planning Manager MBA (Intern) - United States", False),
+    ("Metro", "Metro College Intern - (DGMO) Deputy General Manager's Office", False),
+    # still has to be early career
+    ("Paychex Inc.", "Senior Software Engineer", False),
+])
+def test_career_connect_keeps_any_tech_role(company, title, expected, config):
+    assert keep(_career_connect(title, company), config) is expected
+
+
+def test_the_wider_title_rule_is_career_connect_only(config):
+    assert keep(_career_connect("Software Engineer Intern"), config)
+    assert not keep(_career_connect("Software Engineer Intern", source="greenhouse"), config)
+    assert not keep(_career_connect("Co-ops @ Apple (Spring-Summer 2027)", "Apple", source="greenhouse"), config)
+
+
+def test_dev_ops_with_a_space_or_hyphen_is_devops(config):
+    for title in ("Dev Ops Intern (Spring 2027)", "Dev-Ops Co-op"):
+        assert title_matches(title, config)

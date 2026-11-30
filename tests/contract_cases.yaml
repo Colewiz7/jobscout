@@ -7,6 +7,8 @@
 titles:
   # infrastructure, in the shapes employers actually write
   - ["DevOps Engineer Co-op", true]
+  - ["Dev Ops Intern (Spring 2027)", true]           # written with a space
+  - ["Dev-Ops Co-op", true]
   - ["Site Reliability Engineer Intern", true]
   - ["Infrastructure Engineering Intern, Spring 2027", true]
   - ["Cloud Infrastructure Co-op", true]

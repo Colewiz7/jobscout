@@ -270,3 +270,38 @@ def test_a_manual_scout_without_a_job_name_adopts_the_open_reservation(conn, run
     assert run(FakeBucket({})) == 0
     (row,) = _runs(conn)
     assert row["id"] == reserved and row["finished_at"] is not None
+
+
+def _state(conn, key):
+    with conn.cursor() as cur:
+        cur.execute("select status, notes from application_states where dedupe_key = %s", (key,))
+        return cur.fetchone()
+
+
+def test_release_held_returns_jobs_that_pass_the_current_filters(conn, monkeypatch):
+    from jobscout.models import Posting
+
+    monkeypatch.setenv("DATABASE_URL", DSN)
+    software = Posting(source="careerconnect", company="Paychex", title="Software Engineer Intern (Spring 2027)",
+                       location="Rochester, New York, United States", url="https://x/1", provider_id="careerconnect:a1")
+    civil = Posting(source="careerconnect", company="AECOM", title="Structural Engineering Intern",
+                    location="Rochester, New York, United States", url="https://x/2", provider_id="careerconnect:a2")
+    rescued = Posting(source="careerconnect", company="Apple", title="Software Engineering Undergrad Co-op (Spring-Summer 2027)",
+                      location="Cupertino, California, United States", url="https://x/3", provider_id="careerconnect:a3")
+    why = "title is not this kind of work"
+    database.upsert_open(conn, [software, civil, rescued], held={p.dedupe_key: why for p in (software, civil, rescued)})
+    database.save_application_state(conn, rescued.dedupe_key, "queued", "Held back: " + why)
+
+    config = str(ROOT / "config" / "filters.yaml")
+    assert cli.main(["--config", config, "release-held", "--dry-run"]) == 0
+    assert _state(conn, software.dedupe_key)["status"] == "archived"
+
+    assert cli.main(["--config", config, "release-held"]) == 0
+    assert dict(_state(conn, software.dedupe_key)) == {"status": "new", "notes": ""}
+    assert _state(conn, civil.dedupe_key)["status"] == "archived"
+    assert _state(conn, rescued.dedupe_key)["status"] == "queued"     # moved by hand, left alone
+    with conn.cursor() as cur:
+        cur.execute("select from_status, to_status from application_status_history where dedupe_key = %s order by id desc limit 1", (software.dedupe_key,))
+        assert dict(cur.fetchone()) == {"from_status": "archived", "to_status": "new"}
+        cur.execute("select notified_at is not null as quiet from postings where dedupe_key = %s", (software.dedupe_key,))
+        assert cur.fetchone()["quiet"]          # released, never pushed
