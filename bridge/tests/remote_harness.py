@@ -37,7 +37,7 @@ class Running:
     def __init__(self, server):
         import uvicorn
 
-        self.http = uvicorn.Server(uvicorn.Config(server.streamable_http_app(), host="127.0.0.1", port=server.settings.port, log_level="error"))
+        self.http = uvicorn.Server(uvicorn.Config(server.streamable_http_app(), host="127.0.0.1", port=server.http_port, log_level="error"))
         self.thread = threading.Thread(target=self.http.run, daemon=True)
         self.thread.start()
         for _ in range(200):
@@ -75,7 +75,7 @@ def session_run(running, token, work):
 
     async def go():
         async with httpx.AsyncClient(headers={"Authorization": "Bearer " + token}, timeout=10) as http:
-            async with streamable_http_client(running.url, http_client=http) as (read, write, _):
+            async with streamable_http_client(running.url, http_client=http) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     return await work(session)

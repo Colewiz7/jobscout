@@ -116,8 +116,8 @@ def test_served_calls_hit_the_rate_limit(stub, dashboard, client, key):
         first, second, third = session_run(running, make_token(key), work)
     finally:
         running.stop()
-    assert not first.isError and not second.isError
-    assert third.isError and "rate limit" in third.content[0].text
+    assert not first.is_error and not second.is_error
+    assert third.is_error and "rate limit" in third.content[0].text
 
 
 def test_all_selection_exposes_every_registered_tool():

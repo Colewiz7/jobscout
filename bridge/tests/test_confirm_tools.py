@@ -202,11 +202,11 @@ def test_eligibility_restore_needs_ids(call):
 def test_destructive_tools_carry_the_hint(listing):
     tools = {tool.name: tool for tool in listing()}
     for name in ("jobs_hide", "delete_record", "company_merge", "company_hide", "connections_import", "job_capture", "eligibility_override"):
-        assert tools[name].annotations.destructiveHint is True
-        assert tools[name].annotations.readOnlyHint is False
+        assert tools[name].annotations.destructive_hint is True
+        assert tools[name].annotations.read_only_hint is False
     for name in ("jobs_hide_undo", "restore_record", "company_merge_undo"):
-        assert tools[name].annotations.destructiveHint is False
-    assert tools["job_capture"].annotations.openWorldHint is True
+        assert tools[name].annotations.destructive_hint is False
+    assert tools["job_capture"].annotations.open_world_hint is True
 
 
 @pytest.mark.parametrize("url", ["http://example.com/jobs/1", "https://localhost/jobs", "https://127.0.0.1/jobs", "https://10.0.0.5/jobs", "https://169.254.169.254/latest", "https://[::1]/jobs", "https://printer.local/jobs", "https://user:pw@example.com/jobs", "ftp://example.com/jobs"])

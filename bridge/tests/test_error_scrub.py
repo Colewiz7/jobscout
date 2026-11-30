@@ -85,6 +85,6 @@ def test_tool_error_over_http_hides_the_password(dashboard, monkeypatch):
         running.stop()
         stub.stop()
         client.close()
-    assert reply.isError
+    assert reply.is_error
     clean(reply.content[0].text, settings_config)
     assert "[redacted]" in reply.content[0].text

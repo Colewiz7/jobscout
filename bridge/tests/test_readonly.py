@@ -21,7 +21,7 @@ def test_readonly_registers_only_read_tools(readonly_app):
     server, _ = readonly_app
     tools = drive(server, None, {}).tools
     assert {tool.name for tool in tools} == READS
-    assert all(tool.annotations.readOnlyHint for tool in tools)
+    assert all(tool.annotations.read_only_hint for tool in tools)
 
 
 def test_readonly_hides_every_new_write_tool(readonly_app):

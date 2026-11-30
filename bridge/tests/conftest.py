@@ -66,10 +66,10 @@ def app(config, client):
 def drive(server, name, args):
     import asyncio
 
-    from mcp.shared.memory import create_connected_server_and_client_session
+    from mcp import Client
 
     async def go():
-        async with create_connected_server_and_client_session(server._mcp_server) as session:
+        async with Client(server) as session:
             if name is None:
                 return await session.list_tools()
             return await session.call_tool(name, args)
@@ -80,7 +80,7 @@ def drive(server, name, args):
 class Reply:
     def __init__(self, raw):
         self.raw = raw
-        self.error = raw.isError
+        self.error = raw.is_error
         self.text = "".join(getattr(part, "text", "") for part in raw.content)
         try:
             self.body = json.loads(self.text)

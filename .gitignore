@@ -13,3 +13,4 @@ matches.md
 .env.*
 !.env.example
 config/profile.local.yaml
+bridge/build/

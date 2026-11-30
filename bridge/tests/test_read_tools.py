@@ -75,8 +75,8 @@ def test_every_read_tool_is_marked_read_only(listing):
     names = {"status", "inbox_list", "job_get", "queue_get", "tracker_get", "companies_list", "company_get", "rules_list", "views_list", "profile_get", "interviews_ics"}
     assert names <= set(tools)
     for tool in (tools[name] for name in names):
-        assert tool.annotations.readOnlyHint is True
-        assert tool.annotations.destructiveHint is False
+        assert tool.annotations.read_only_hint is True
+        assert tool.annotations.destructive_hint is False
 
 
 def test_labels_and_errors_use_scheme_host_port_only():

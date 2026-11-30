@@ -82,9 +82,9 @@ def test_a_confirm_id_cannot_be_used_for_another_tool(enabled):
 
 def test_the_start_tool_takes_no_inputs_but_the_confirm_id(enabled):
     tools = {tool.name: tool for tool in enabled.tools()}
-    assert set(tools["scan_run_start"].inputSchema["properties"]) == {"confirm_id"}
-    assert tools["scan_run_start"].annotations.destructiveHint is True
-    assert tools["scan_status"].annotations.readOnlyHint is True
+    assert set(tools["scan_run_start"].input_schema["properties"]) == {"confirm_id"}
+    assert tools["scan_run_start"].annotations.destructive_hint is True
+    assert tools["scan_status"].annotations.read_only_hint is True
 
 
 def test_the_start_tool_is_audited_in_remote_mode(enabled, tmp_path, monkeypatch):

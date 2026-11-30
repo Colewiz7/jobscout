@@ -25,6 +25,34 @@ def pack(payload) -> str:
     return json.dumps(payload, separators=(",", ":"), default=str)
 
 
+
+def _inline(run, remote: bool):
+    """The guarded tool as a coroutine, so it runs on the event loop.
+
+    mcp 1 called plain def tools inline; mcp 2 sends them to a worker thread.
+    Every tool here is a quick HTTP call, so keeping the v1 behaviour avoids
+    making the confirm store and client shared across threads for nothing.
+
+    mcp 2 also stopped passing an exception's message to the client unless it
+    is a ToolError. A BridgeError is already scrubbed and written to be read
+    ("cannot reach ...", "rate limit reached ..."), so it becomes one. Locally
+    any error shows, as it did before; remotely anything else stays generic.
+    """
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    @functools.wraps(run)
+    async def tool(*args, **kwargs):
+        try:
+            return run(*args, **kwargs)
+        except BridgeError as error:
+            raise ToolError(str(error)) from None
+        except Exception as error:
+            if remote:
+                raise
+            raise ToolError(str(error)) from error
+
+    return tool
+
 class Bridge(ReadTools, WriteTools, ApplyTools, RecordTools, ConfirmTools, ProfileTools, UndoTools, OverviewTools, ScanTools):
     def __init__(self, config: Config, client: Client | None = None, confirms: Confirms | None = None, *, selection="all", limiter: RateLimiter | None = None, remote: bool = False, audit=None, resolver=None):
         self.config = config
@@ -127,4 +155,4 @@ class Bridge(ReadTools, WriteTools, ApplyTools, RecordTools, ConfirmTools, Profi
         from mcp.types import ToolAnnotations
 
         for spec, fn in self.tools():
-            server.add_tool(self.guard(fn, spec), name=spec.name, description=spec.description, annotations=ToolAnnotations(**annotations(spec)), structured_output=False)
+            server.add_tool(_inline(self.guard(fn, spec), self.remote), name=spec.name, description=spec.description, annotations=ToolAnnotations(**annotations(spec)), structured_output=False)

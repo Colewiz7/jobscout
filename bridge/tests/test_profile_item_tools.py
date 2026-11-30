@@ -129,8 +129,8 @@ def test_missing_targets_are_errors(call):
 def test_tools_are_confirm_kind_and_hidden_in_readonly(listing):
     by_name = {tool.name: tool for tool in listing()}
     for name in TOOLS:
-        assert by_name[name].annotations.destructiveHint is True
-        assert by_name[name].annotations.readOnlyHint is False
+        assert by_name[name].annotations.destructive_hint is True
+        assert by_name[name].annotations.read_only_hint is False
 
 
 def test_a_change_between_the_check_and_the_save_is_a_conflict(app, dashboard):

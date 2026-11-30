@@ -51,8 +51,8 @@ def ai():
 
 def test_overview_get_has_no_generate_option_and_never_generates(ai):
     tool = ai.tools()["overview_get"]
-    assert set(tool.inputSchema["properties"]) == {"key"}
-    assert tool.annotations.readOnlyHint is True
+    assert set(tool.input_schema["properties"]) == {"key"}
+    assert tool.annotations.read_only_hint is True
     assert ai("overview_get", key="demo:1").data["items"]
     assert ai.service.generated == 0
     ai("overview_request", key="demo:1")

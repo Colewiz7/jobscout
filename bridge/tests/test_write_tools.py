@@ -83,5 +83,5 @@ def test_board_reorder(call):
 def test_write_tools_are_not_read_only_or_destructive(listing):
     tools = {tool.name: tool for tool in listing()}
     for name in ("job_set_status", "jobs_tag", "job_edit", "queue_reorder", "board_reorder"):
-        assert tools[name].annotations.readOnlyHint is False
-        assert tools[name].annotations.destructiveHint is False
+        assert tools[name].annotations.read_only_hint is False
+        assert tools[name].annotations.destructive_hint is False

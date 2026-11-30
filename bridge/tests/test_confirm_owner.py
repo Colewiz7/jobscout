@@ -89,5 +89,5 @@ def test_confirm_round_trip_over_http(dashboard, client, key):
         running.stop()
         stub.stop()
     assert shown["needs_confirmation"] is True
-    assert not done.isError
-    assert again.isError and "confirm_id" in again.content[0].text
+    assert not done.is_error
+    assert again.is_error and "confirm_id" in again.content[0].text

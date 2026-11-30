@@ -88,7 +88,7 @@ def test_real_client_lists_and_calls_with_a_valid_token(running, key):
 
     names, called = session_run(running, make_token(key), work)
     assert "status" in names and "inbox_list" in names
-    assert not called.isError and "target" in called.content[0].text
+    assert not called.is_error and "target" in called.content[0].text
 
 
 def test_read_only_is_the_default_so_writes_are_not_listed(running, key):

@@ -99,7 +99,7 @@ def test_description_paste_empty_text_is_an_error(call):
 
 def test_description_paste_is_a_confirm_tool(listing):
     tool = next(item for item in listing() if item.name == "job_description_paste")
-    assert tool.annotations.destructiveHint is True
+    assert tool.annotations.destructive_hint is True
 
 
 def test_apply_session_get_loads_by_id(call):

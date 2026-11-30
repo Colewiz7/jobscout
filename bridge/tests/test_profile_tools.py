@@ -85,4 +85,4 @@ def test_long_values_are_clipped_in_the_diff():
 
 def test_profile_update_is_marked_destructive(listing):
     tool = next(tool for tool in listing() if tool.name == "profile_update")
-    assert tool.annotations.destructiveHint is True
+    assert tool.annotations.destructive_hint is True
