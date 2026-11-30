@@ -98,6 +98,7 @@ const commands = [
   { id: "companies", label: "Go to Companies", detail: "Open company history", route: "/companies", shortcut: "G C" },
   { id: "profile", label: "Go to Profile", detail: "Manage reusable application data", route: "/profile", shortcut: "G P" },
   { id: "archived", label: "Go to Archived", detail: "Restore dismissed jobs", route: "/inbox?status=archived", icon: "inbox" },
+  { id: "saved-later", label: "Go to Saved for later", detail: "Jobs set aside from the queue", route: "/queue?show=saved", icon: "queue" },
   { id: "add-job", label: "Add job", detail: "Add a posting by its link", action: "capture", icon: "inbox" },
   { id: "new-view", label: "New saved view", detail: "Save the current Inbox filters", action: "new-view", icon: "filter" },
   { id: "shortcuts", label: "Show keyboard shortcuts", detail: "Review the power-user map", action: "shortcuts", shortcut: "?" },
@@ -1392,11 +1393,23 @@ function savedCard(job) {
   return `<article class="saved-card" data-saved-key="${key}"><div class="saved-card-copy"><h3>${roleLinkMarkup(job.dedupe_key, job.title)}</h3><p>${where}</p>${deadline ? `<p class="saved-deadline">Deadline ${escapeHtml(deadline)}</p>` : ""}</div><div class="saved-card-actions"><button class="tonal-button interactive" type="button" data-saved-queue="${key}">Back to queue</button><button class="text-button interactive" type="button" data-saved-hide="${key}" aria-label="Remove, ${escapeHtml(job.title)}">Remove</button></div></article>`;
 }
 
-function savedSectionMarkup() {
-  const saved = savedJobs();
-  if (!saved.length) return "";
-  const count = new Intl.NumberFormat().format(saved.length);
-  return `<section class="saved-section" aria-labelledby="saved-title"><div class="saved-heading"><h2 id="saved-title" tabindex="-1">Saved for later</h2><p>${count} ${saved.length === 1 ? "role" : "roles"} set aside. Queue one when you're ready for it.</p></div><div class="saved-list">${saved.map(savedCard).join("")}</div></section>`;
+// Queued or Saved for later, kept in the URL so a reload or a link keeps it
+function queueView() {
+  return new URLSearchParams(window.location.search).get("show") === "saved" ? "saved" : "queued";
+}
+
+function queueFilterMarkup(view, queued, saved) {
+  const number = (count) => new Intl.NumberFormat().format(count);
+  const button = (value, label, count) => `<button class="status-tab interactive" type="button" data-queue-filter="${value}" aria-pressed="${view === value}"><span>${label}</span><span class="count">${number(count)}</span></button>`;
+  return `<div class="queue-filter" role="group" aria-label="Show">${button("queued", "Queued", queued)}${button("saved", "Saved for later", saved)}</div>`;
+}
+
+function setQueueView(view) {
+  if (view === queueView()) return;
+  state.rowSelection.queue.keys.clear();
+  history.replaceState(history.state || {}, "", view === "saved" ? "/queue?show=saved" : "/queue");
+  renderQueue();
+  document.querySelector(`[data-queue-filter="${view}"]`)?.focus({ preventScroll: true });
 }
 
 async function queueSavedJob(key) {
@@ -1427,8 +1440,18 @@ function renderQueue({ focus = false } = {}) {
     routeView.innerHTML = state.skeletonAt ? '<section class="page-shell"><div class="queue-skeleton skeleton"></div></section>' : "";
   } else {
     const jobs = queueJobs();
+    const saved = savedJobs();
+    const view = queueView();
     const held = heldRowSelect();
-    routeView.innerHTML = `<section class="queue-page" aria-labelledby="queue-title"><header class="queue-heading"><div><h1 id="queue-title" tabindex="-1">Apply queue</h1><p>${jobs.length ? `${new Intl.NumberFormat().format(jobs.length)} ${jobs.length === 1 ? "role" : "roles"}, ordered for a focused pass.` : "Your next application session starts here."}</p></div>${jobs.length ? `<button class="filled-button interactive" type="button" data-start-session ${state.sessionStarting ? 'aria-disabled="true" aria-busy="true"' : ""}>${state.sessionStarting ? "Checking postings…" : "Start session"}</button>` : ""}</header>${jobs.length ? `<div class="queue-list" aria-label="Queued jobs">${jobs.map((job, index) => queueCard(job, index, jobs.length)).join("")}</div>` : `<div class="empty-state"><h2>Queue a role worth your time.</h2><p>Jobs you queue from Inbox will wait here in deadline order.</p><a class="tonal-button interactive" href="/inbox" data-route>Find roles</a></div>`}${savedSectionMarkup()}</section>`;
+    const count = (n) => `${new Intl.NumberFormat().format(n)} ${n === 1 ? "role" : "roles"}`;
+    const subtitle = view === "saved"
+      ? (saved.length ? `${count(saved.length)} set aside. Queue one when you're ready for it.` : "Nothing set aside right now.")
+      : (jobs.length ? `${count(jobs.length)}, ordered for a focused pass.` : "Your next application session starts here.");
+    const start = view === "queued" && jobs.length ? `<button class="filled-button interactive" type="button" data-start-session ${state.sessionStarting ? 'aria-disabled="true" aria-busy="true"' : ""}>${state.sessionStarting ? "Checking postings…" : "Start session"}</button>` : "";
+    const body = view === "saved"
+      ? (saved.length ? `<div class="saved-list" aria-label="Saved for later">${saved.map(savedCard).join("")}</div>` : `<div class="empty-state"><h2>Nothing saved for later.</h2><p>Use Save for later on a queued job or during a session, and it waits here until you want it back.</p></div>`)
+      : (jobs.length ? `<div class="queue-list" aria-label="Queued jobs">${jobs.map((job, index) => queueCard(job, index, jobs.length)).join("")}</div>` : `<div class="empty-state"><h2>Queue a role worth your time.</h2><p>Jobs you queue from Inbox will wait here in deadline order.</p><a class="tonal-button interactive" href="/inbox" data-route>Find roles</a></div>`);
+    routeView.innerHTML = `<section class="queue-page" aria-labelledby="queue-title"><header class="queue-heading"><div><h1 id="queue-title" tabindex="-1">Apply queue</h1><p>${subtitle}</p></div>${start}</header>${queueFilterMarkup(view, jobs.length, saved.length)}${body}</section>`;
     syncRowSelection("queue");
     if (held && !focus) focusRowSelect("queue", held);
   }
@@ -1535,7 +1558,7 @@ function interviewsMarkup(applications) {
 
 function trackerTableMarkup(applications) {
   if (!applications.length) return '<div class="empty-state"><h2>No applications match.</h2><p>Change the Tracker filters or apply to a role from Queue.</p><a class="tonal-button interactive" href="/queue" data-route>Open queue</a></div>';
-  return `<div class="tracker-table-wrap"><table class="tracker-table"><thead><tr><th class="select-cell"><label class="row-select"><input type="checkbox" data-row-select-all="tracker" aria-label="Select all applications in this view"></label></th><th><button type="button" data-tracker-sort="company">Company</button></th><th>Role</th><th><button type="button" data-tracker-sort="status">Status</button></th><th><button type="button" data-tracker-sort="applied">Applied</button></th><th><button type="button" data-tracker-sort="last_activity">Last activity</button></th><th>Next step</th><th>Resume</th><th>Source</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody>${applications.map((job) => `<tr data-tracker-key="${escapeHtml(job.dedupe_key)}"><td class="select-cell">${rowSelectMarkup("tracker", job)}</td><td class="company-cell"><a href="/companies/${encodeURIComponent(job.company)}" data-route>${escapeHtml(job.company)}</a>${job.connections_count ? `<span class="connections-count">${countLabel(job.connections_count, "connection")}</span>` : ""}</td><td data-label="Role">${roleLinkMarkup(job.dedupe_key, job.title)}</td><td data-label="Status"><div class="tracker-status-cell">${statusMarkup(job.status)}${statusSelectMarkup(job, "data-tracker-status-select")}</div></td><td data-label="Applied">${job.applied_at ? `<div>${escapeHtml(formatDate(job.applied_at))}${dayCountMarkup(job.status, job.applied_at)}</div>` : ""}</td><td data-label="Last activity">${escapeHtml(job.application_updated_at ? formatDate(job.application_updated_at) : "")}</td><td data-label="Next step"><input class="next-step-input" type="text" maxlength="1000" value="${escapeHtml(job.next_step || "")}" placeholder="Add next step" aria-label="Next step for ${escapeHtml(job.title)}" data-next-step="${escapeHtml(job.dedupe_key)}"></td><td data-label="Resume">${escapeHtml(job.resume_name || "")}</td><td data-label="Source">${escapeHtml(sourceList(job).join(", "))}</td><td class="row-menu-cell">${moreButtonMarkup(job.title)}</td></tr>`).join("")}</tbody></table></div>`;
+  return `<div class="tracker-table-wrap"><table class="tracker-table"><thead><tr><th class="select-cell"><label class="row-select"><input type="checkbox" data-row-select-all="tracker" aria-label="Select all applications in this view"><span class="row-select-box" aria-hidden="true"></span></label></th><th><button type="button" data-tracker-sort="company">Company</button></th><th>Role</th><th><button type="button" data-tracker-sort="status">Status</button></th><th><button type="button" data-tracker-sort="applied">Applied</button></th><th><button type="button" data-tracker-sort="last_activity">Last activity</button></th><th>Next step</th><th>Resume</th><th>Source</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody>${applications.map((job) => `<tr data-tracker-key="${escapeHtml(job.dedupe_key)}"><td class="select-cell">${rowSelectMarkup("tracker", job)}</td><td class="company-cell"><a href="/companies/${encodeURIComponent(job.company)}" data-route>${escapeHtml(job.company)}</a>${job.connections_count ? `<span class="connections-count">${countLabel(job.connections_count, "connection")}</span>` : ""}</td><td data-label="Role">${roleLinkMarkup(job.dedupe_key, job.title)}</td><td data-label="Status"><div class="tracker-status-cell">${statusMarkup(job.status)}${statusSelectMarkup(job, "data-tracker-status-select")}</div></td><td data-label="Applied">${job.applied_at ? `<div>${escapeHtml(formatDate(job.applied_at))}${dayCountMarkup(job.status, job.applied_at)}</div>` : ""}</td><td data-label="Last activity">${escapeHtml(job.application_updated_at ? formatDate(job.application_updated_at) : "")}</td><td data-label="Next step"><input class="next-step-input" type="text" maxlength="1000" value="${escapeHtml(job.next_step || "")}" placeholder="Add next step" aria-label="Next step for ${escapeHtml(job.title)}" data-next-step="${escapeHtml(job.dedupe_key)}"></td><td data-label="Resume">${escapeHtml(job.resume_name || "")}</td><td data-label="Source">${escapeHtml(sourceList(job).join(", "))}</td><td class="row-menu-cell">${moreButtonMarkup(job.title)}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
 function trackerBoardMarkup(applications) {
@@ -3158,7 +3181,7 @@ async function saveSessionJobForLater() {
     return;
   }
   jobsWriteLanded();
-  await recordSessionStep(key, "skipped", { reason: "Saved for later", message: "Saved for later. It waits under Saved for later on the Queue page.", offerUndo: false });
+  await recordSessionStep(key, "skipped", { reason: "Saved for later", message: "Saved for later. Find it under Saved for later on the Queue page.", offerUndo: false });
 }
 
 async function removeSessionJob(trigger) {
@@ -5373,7 +5396,7 @@ const rowLists = {
 };
 
 function rowSelectMarkup(name, job) {
-  return `<label class="row-select"><input type="checkbox" data-row-select="${name}" value="${escapeHtml(job.dedupe_key)}" aria-label="Select ${escapeHtml(job.title)} at ${escapeHtml(job.company)}" tabindex="-1"></label>`;
+  return `<label class="row-select"><input type="checkbox" data-row-select="${name}" value="${escapeHtml(job.dedupe_key)}" aria-label="Select ${escapeHtml(job.title)} at ${escapeHtml(job.company)}" tabindex="-1"><span class="row-select-box" aria-hidden="true"></span></label>`;
 }
 
 function rowKeys(name) {
@@ -6566,12 +6589,14 @@ document.addEventListener("click", (event) => {
   if (event.target.closest("[data-session-save-later]")) { saveSessionJobForLater(); return; }
   const sessionRemove = event.target.closest("[data-session-remove]");
   if (sessionRemove) { removeSessionJob(sessionRemove); return; }
+  const queueFilter = event.target.closest("[data-queue-filter]");
+  if (queueFilter) { setQueueView(queueFilter.dataset.queueFilter); return; }
   const savedQueue = event.target.closest("[data-saved-queue]");
   if (savedQueue) { queueSavedJob(savedQueue.dataset.savedQueue); return; }
   const savedHide = event.target.closest("[data-saved-hide]");
   if (savedHide) {
     const key = savedHide.dataset.savedHide;
-    hideJobs([key], { trigger: savedHide, focus: focusAfterRemoval(savedJobs().map((job) => job.dedupe_key), [key], ".saved-card", "data-saved-key", "#saved-title, #queue-title") });
+    hideJobs([key], { trigger: savedHide, focus: focusAfterRemoval(savedJobs().map((job) => job.dedupe_key), [key], ".saved-card", "data-saved-key", "#queue-title") });
     return;
   }
   const row = event.target.closest(".job-row[data-job-key]");
