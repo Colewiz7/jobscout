@@ -420,8 +420,6 @@ def test_phenom_sitemap_failure_makes_the_board_absent():
     assert postings == [] and fetched == set()
 
 
-# --- workday location resolution -----------------------------------------
-
 WD_DETAIL_US = {
     "jobPostingInfo": {
         "location": "Folsom, CA",
@@ -429,6 +427,7 @@ WD_DETAIL_US = {
         "country": {"descriptor": "United States of America"},
     }
 }
+
 WD_DETAIL_ABROAD = {
     "jobPostingInfo": {
         "location": "Miaoli - Tongluo",
@@ -483,3 +482,80 @@ def test_workday_detail_failure_leaves_the_posting_alone():
     from jobscout.sources.boards import workday_resolve_location
 
     assert workday_resolve_location(FakeDetail(None), _collapsed("/job/x/y_JR3")) is None
+
+
+def test_workday_detail_without_a_leading_slash_is_none():
+    """A malformed provider_id must not turn into a URL fragment lookup."""
+    import dataclasses
+
+    from jobscout.sources.boards import workday_resolve_location
+
+    posting = dataclasses.replace(_collapsed("/job/x/y_JR4"), provider_id="workday:micron:no-slash")
+    assert workday_resolve_location(FakeDetail(WD_DETAIL_US), posting) is None
+
+
+def test_workday_detail_non_json_payload_is_none():
+    from jobscout.sources.boards import workday_resolve_location
+
+    class BadJSON(FakeDetail):
+        def get_json(self, url):
+            return ["not", "a", "dict"]
+
+    assert workday_resolve_location(BadJSON(None), _collapsed("/job/x/y_JR5")) is None
+
+
+def test_age_days_treats_an_invalid_stamp_as_none():
+    from jobscout.sources.boards import _age_days
+
+    assert _age_days("not-a-date") is None
+    assert _age_days("") is None
+    assert _age_days(None) is None
+
+
+def test_age_days_naive_iso_stamp_is_utc():
+    from jobscout.sources.boards import _age_days
+
+    import datetime
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    naive = (now - datetime.timedelta(days=2)).replace(tzinfo=None)
+    assert _age_days(naive.isoformat()) == 2
+
+
+def test_tenant_matches_empty_sides_are_trusted():
+    """An unknown tenant for an unknown employer is not worth a warning."""
+    from jobscout.sources.boards import _tenant_matches
+
+    assert _tenant_matches("", "") is True
+    assert _tenant_matches("M&T Bank", "") is True
+
+
+def test_workday_page_non_json_body_is_absent():
+    from jobscout.sources.boards import _workday_page
+
+    class NotJSON:
+        def json(self):
+            raise ValueError("no json")
+
+    class Poster:
+        def post(self, url, content, headers):
+            return NotJSON()
+
+    assert _workday_page(Poster(), "https://x", "devops", 0) is None
+
+
+def test_amazon_age_handles_blank_and_garbage():
+    from jobscout.sources.boards import _amazon_age
+
+    assert _amazon_age("") is None
+    assert _amazon_age("not a date") is None
+
+
+def test_amazon_skips_a_job_without_an_id_or_path(monkeypatch):
+    from jobscout.sources.boards import fetch
+
+    page = {"hits": 1, "jobs": [{"title": "No Path", "location": "Seattle"}]}
+    fetcher = FakeAmazon(page)
+    postings, fetched = fetch(fetcher, {"amazon": ("devops intern",)}, None)
+    assert postings == []
+    assert fetched == {("amazon", "devops intern")}  # board answered, zero rows
