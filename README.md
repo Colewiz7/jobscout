@@ -1,33 +1,82 @@
-# jobscout
-
-Finds DevOps, SRE, platform and infrastructure internships and co-ops, then pushes the new ones worth reading to my phone with ntfy.
-
-<p>
-  <img src="screenshots/alerts.webp" alt="ntfy notifications for new postings" width="240">
-  <img src="screenshots/ranking.webp" alt="Open postings ranked by score with the signals behind each score" width="560">
+<p align="center">
+  <img src="screenshots/banner.png" alt="JobSeer" width="100%">
 </p>
 
-The general internship lists are software engineering lists, and filtering one for infrastructure work returns almost nothing. Those roles are posted elsewhere, under titles that share vocabulary with the sales org.
+<p align="center">
+  <a href="#run-it">Run it</a> · <a href="#how-it-runs">How it runs</a> · <a href="#more-screenshots">Screenshots</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+">
+  <img src="https://img.shields.io/badge/postgres-CloudNativePG-336791?style=flat-square&logo=postgresql&logoColor=white" alt="Postgres">
+  <img src="https://img.shields.io/github/license/Colewiz7/jobscout?style=flat-square&color=e09274" alt="MIT license">
+</p>
+
+<p align="center">
+  <img src="screenshots/hero.png" alt="The JobSeer inbox on desktop and the queue on a phone" width="100%">
+</p>
+
+## Why
+
+I wanted DevOps, SRE and platform internships. The big internship lists are really software engineering lists, and filtering them for infrastructure work leaves you with almost nothing. Those roles get posted somewhere else, under titles that sound like the sales team.
+
+So this reads the boards for me every six hours, throws out the noise, and sends the good ones to my phone. Then JobSeer keeps the rest of the hunt in one place, from the first look to the offer.
+
+## What it does
+
+<table>
+  <tr>
+    <td width="50%"><img src="screenshots/feature-rank.png" alt="A posting with its score broken down"><br>Every posting gets a score, and you can see where each point came from.</td>
+    <td width="50%"><img src="screenshots/feature-queue.png" alt="The apply queue with days left on each posting"><br>Deadlines show as days left, so nothing sneaks up on you.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="screenshots/feature-board.png" alt="The tracker board from applied to offer"><br>One board from applied to offer. Rejections sit off to the side.</td>
+    <td width="50%"><img src="screenshots/feature-companies.png" alt="Companies in a grid, each name in its logo color"><br>Each company shows where you applied, who you know there and what's still open.</td>
+  </tr>
+</table>
+
+New matches go to my phone through ntfy, on their own topic so they don't get lost in cluster alerts. Postings that never got pushed still keep their score, so I can check later why one didn't make the cut. The tracker has right click menus, drag to reorder, bulk actions and an interview calendar. It's all dark and set in a serif, since job hunting already feels like homework.
+
+## Run it
+
+```sh
+pip install -e .
+python -m jobscout dashboard --demo        # try it with fake data, no database
+```
+
+With a real database
+
+```sh
+export DATABASE_URL=postgresql://...
+python -m jobscout run                     # scan the boards once
+JOBSCOUT_SEED=true python -m jobscout run  # record only, push nothing
+python -m jobscout dashboard               # open JobSeer
+```
+
+Other handy ones
+
+```sh
+python -m jobscout --config config/filters.yaml check   # run the contract
+python -m jobscout discover-boards                      # find board slugs
+make test
+```
+
+> [!NOTE]
+> The repo is still called jobscout. The scout is the part that runs on a schedule and JobSeer is the dashboard you actually look at.
 
 ## How it runs
 
-A Kubernetes CronJob every six hours. There is no web service in the scout itself: the job wakes, reads every configured board, stores what it found, pushes what is new, and exits.
+<p align="center">
+  <img src="screenshots/how-it-runs.png" alt="Every six hours a job reads about 290 boards, filters and scores the postings, stores them in Postgres, sends the best new ones to your phone, and JobSeer shows the rest" width="100%">
+</p>
 
-```
-CronJob (6h)
-  |-- sources: about 290 boards across 16 providers, plus the Simplify lists
-  |-- filters: shape, level, location, term
-  |-- scoring: rank, collapse duplicates, apply the floor
-  |-- Postgres (CloudNativePG): every posting, its score, and why
-  |     `-- WAL and a daily base backup to Cloudflare R2
-  `-- ntfy: the top of the queue, on its own topic
-```
+A Kubernetes CronJob wakes up every six hours, reads every board, stores what it found, pushes what's new, and exits. Nothing in the pod holds state. The board list, filters and scoring weights live in a ConfigMap, so tuning the search is a commit and an Argo CD sync, not an image build.
 
-Nothing in the pod holds state. Notifications go to their own ntfy topic, separate from cluster alerts, because a job match and a failing pod deserve different attention. The board list, filters and scoring weights are a ConfigMap, so tuning the search is a commit and an Argo CD sync rather than an image build.
+<details>
+<summary><b>Providers</b></summary>
+<br>
 
-## Providers
-
-A provider takes a fetcher, a board identifier and a display name, and returns postings or `None`. `None` means the board did not answer. An empty list means nothing is open, so old postings may be closed, but a failed board must never retire jobs that are still live.
+A provider takes a fetcher, a board identifier and a display name, and returns postings or `None`. `None` means the board didn't answer. An empty list means nothing is open. A failed board should never retire jobs that are still live, so the two are kept apart.
 
 | provider | board identifier | shape |
 |---|---|---|
@@ -43,13 +92,17 @@ A provider takes a fetcher, a board identifier and a display name, and returns p
 | Apple, Google, IBM, TikTok, ByteDance | the company | each site's own search, one adapter apiece |
 | Company career sites (Gulfstream) | careers host | jobs sitemap, then JobPosting per job whose slug names a term |
 
-Workday's search is a substring match, so searching `intern` also matches "Internal Audit". The fan-out is over the infrastructure words, and the level is decided locally where it can be precise. Phenom looks like it needs a browser, but every site publishes a sitemap and each job page carries schema.org `JobPosting` data, so the slug alone discards most jobs without opening them.
+Workday's search matches substrings, so searching `intern` also finds "Internal Audit". So the search runs once per infrastructure word, and the level gets checked locally afterward.
 
-Everything from iCIMS down lives in `jobscout/ats`, one module per system. Each module knows which posting URLs are its own, how to read one posting, and optionally how to search a company's board, and capture, descriptions, liveness and the scanner all ask that registry instead of carrying a branch per provider. Hosts are matched by a fixed suffix or a short list of company domains checked by hand, so pasting a link never makes the dashboard fetch an arbitrary URL. Meta postings can be captured and checked but not searched. A site whose robots.txt closes its search but publishes a jobs sitemap, like Gulfstream's, is read from the sitemap instead. Tesla and General Dynamics Land Systems are not supported: both turn away anything that is not a browser, even for robots.txt.
+Tesla and General Dynamics Land Systems aren't supported. Both turn away anything that isn't a browser, even for robots.txt.
 
-## Filtering and scoring
+</details>
 
-Four gates, in order: title shape, level (co-op or internship), location (US or remote), and term (Spring or Summer 2027). Then every candidate is scored:
+<details>
+<summary><b>Scoring</b></summary>
+<br>
+
+A posting has to pass four checks before it gets a score. The title has to look like infrastructure work, it has to be a co-op or internship, it has to be in the US or remote, and it has to be for a term I want.
 
 | signal | points |
 |---|---|
@@ -62,32 +115,34 @@ Four gates, in order: title shape, level (co-op or internship), location (US or 
 | a discipline that shares the vocabulary | -60 |
 | names a term that has already gone | -70 |
 
-The score and its breakdown are stored for every candidate, not just the ones that push, so a posting that never arrived can still be explained afterwards. Duplicates collapse to one row, a floor keeps weak matches from ever being sent, and anything over the per-run cap is held for the next run instead of dropped.
+Duplicates collapse to one row. A floor keeps weak matches from ever being sent, and anything over the per run cap waits for the next run instead of getting dropped.
 
-## Config drift guard
+</details>
 
-The deployed config and the one in this repo are different files, since the deployed one carries the boards and employers I'm targeting. They are tested against the same behaviour rather than compared byte for byte. `tests/contract_cases.yaml` is the contract: this repo runs it against its default config, and the gitops repo runs it against the ConfigMap it deploys. If either side drifts, a build fails.
+<details>
+<summary><b>Config drift guard</b></summary>
+<br>
 
-## Application dashboard
+The deployed config carries the boards and employers I'm actually targeting, so it isn't the one in this repo. Instead of comparing them byte for byte, both get tested against the same behavior. `tests/contract_cases.yaml` is the contract. This repo runs it against the default config and the gitops repo runs it against the ConfigMap it deploys. If either side drifts, a build fails.
 
-A separate long-running process over the same Postgres adds the human half of the workflow: triage an inbox, queue and save jobs, and track applications.
+</details>
 
-<p>
-  <img src="screenshots/tracker.webp" alt="Application tracker with table, board and calibration views" width="720">
-</p>
+## More screenshots
 
-```sh
-DATABASE_URL=postgresql://... python -m jobscout dashboard
-python -m jobscout dashboard --demo   # no database, fictional data
-```
+<details>
+<summary>Tracker, calendar, company page, profile and phone</summary>
+<br>
 
-## Run it
+<img src="screenshots/tracker.webp" alt="Tracker list grouped by stage with an agenda on the right" width="100%">
+<img src="screenshots/calendar.webp" alt="Interview calendar" width="100%">
+<img src="screenshots/company.webp" alt="A company page with applications, people and a timeline" width="100%">
+<img src="screenshots/profile.webp" alt="Profile with saved answers and documents" width="100%">
+<p align="center"><img src="screenshots/phone.webp" alt="Inbox and queue on a phone" width="70%"></p>
 
-```sh
-pip install -e .
-python -m jobscout --config config/filters.yaml check   # run the contract
-python -m jobscout run                                  # needs DATABASE_URL
-JOBSCOUT_SEED=true python -m jobscout run               # record only, push nothing
-python -m jobscout discover-boards                      # derive board slugs
-make test
-```
+</details>
+
+<sub>All the people and postings in these screenshots are made up.</sub>
+
+---
+
+<p align="center"><sub>Built for one job hunt, hopefully a short one.</sub></p>
