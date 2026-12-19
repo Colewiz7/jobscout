@@ -420,8 +420,9 @@ input:-webkit-autofill {
   left: 0;
   height: 40px;
   border-radius: var(--r-md) 0 0 var(--r-md);
+  --nav-edge: light-dark(#ffffff, color-mix(in srgb, var(--bg-panel), #ffffff 4%));
   background: var(--bg-panel);
-  box-shadow: inset 1px 1px 0 light-dark(#ffffff, rgb(255 255 255 / .04));
+  box-shadow: inset 1px 1px 0 var(--nav-edge);
   pointer-events: none;
 }
 
@@ -438,9 +439,11 @@ input:-webkit-autofill {
   content: "";
 }
 
+/* one px taller so it covers the end of the top edge line and carries it up the curve */
 .nav-highlight::before {
   top: calc(-1 * var(--r-md));
-  background: radial-gradient(circle at 0 0, transparent calc(var(--r-md) - .5px), var(--bg-panel) var(--r-md));
+  height: calc(var(--r-md) + 1px);
+  background: radial-gradient(circle at 0 0, transparent calc(var(--r-md) - .5px), var(--nav-edge) var(--r-md), var(--nav-edge) calc(var(--r-md) + .5px), var(--bg-panel) calc(var(--r-md) + 1px));
 }
 
 .nav-highlight::after {
