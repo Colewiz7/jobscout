@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { fuzzyScore, menuCommands, rankCommands } from "../src/jobscout/static/command-palette.js";
+import { fuzzyScore, menuCommands, rankCommands, verbIcon } from "../src/jobscout/static/command-palette.js";
 
 const items = [
   { label: "Open", run: () => "open" },
@@ -25,7 +25,24 @@ test("menuCommands keeps labels and shortcuts from the menu", () => {
   assert.equal(entries[0].shortcut, "");
   assert.equal(entries[1].run(), "save");
   assert.equal(new Set(entries.map((entry) => entry.id)).size, entries.length);
-  assert.ok(entries.every((entry) => entry.detail === "Intern, Acme" && entry.icon === "more"));
+  assert.ok(entries.every((entry) => entry.detail === "Intern, Acme"));
+  assert.deepEqual(entries.map((entry) => entry.icon), ["go", "bookmark", "go", "eyeOff"]);
+});
+
+test("palette icons follow the verb, specific before general", () => {
+  assert.equal(verbIcon("Open original posting"), "external");
+  assert.equal(verbIcon("Open company"), "companies");
+  assert.equal(verbIcon("Open"), "go");
+  assert.equal(verbIcon("Copy link"), "link");
+  assert.equal(verbIcon("Copy title"), "copy");
+  assert.equal(verbIcon("Remove tag…"), "tag");
+  assert.equal(verbIcon("Remove from queue"), "close");
+  assert.equal(verbIcon("Back to queue"), "queue");
+  assert.equal(verbIcon("Move to top"), "toTop");
+  assert.equal(verbIcon("Move down"), "sort");
+  assert.equal(verbIcon("Move to Interviewing"), "go");
+  assert.equal(verbIcon("Mark as scheduled"), "more");
+  assert.equal(verbIcon("Mark as scheduled", "calendar"), "calendar");
 });
 
 test("rankCommands filters and keeps subject order on ties", () => {

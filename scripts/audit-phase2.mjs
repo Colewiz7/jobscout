@@ -169,7 +169,7 @@ try {
       navigationStarted = Date.now();
     }
     for (let attempt = 0; attempt < 100; attempt += 1) {
-      const ready = await cdp.evaluate("Boolean(document.querySelector('.job-row')?.getBoundingClientRect().height === 72 && document.querySelector('#job-title'))");
+      const ready = await cdp.evaluate("Boolean(document.querySelector('.job-row')?.getBoundingClientRect().height === 76 && document.querySelector('#job-title'))");
       if (ready) break;
       if (attempt === 99) throw new Error("Inbox did not finish rendering");
       await new Promise((resolveWait) => setTimeout(resolveWait, 50));
@@ -195,13 +195,11 @@ try {
         cachedButtonVisible: Boolean(window.__audit.cachedOverviewButtonVisible),
         highlightCategories: [...document.querySelectorAll('.posting-sections mark')].map((item) => item.className),
         highlightKey: [...document.querySelectorAll('.highlight-key-item')].map((item) => item.textContent),
-        brandSize: document.querySelector('.brand-mark img')?.getBoundingClientRect().width || 0,
-        dividers: ['.job-detail-body', '.job-detail-body > .posting-sections',
+        brandSize: document.querySelector('.brand img')?.getBoundingClientRect().width || 0,
+        sections: ['.job-detail-body > .posting-sections',
           '.job-detail-body > [aria-labelledby="posting-details-heading"]',
-          '.job-detail-body > [aria-labelledby="activity-heading"]'].map((selector) => {
-          const element = document.querySelector(selector);
-          return element ? getComputedStyle(element).borderTopWidth : 'missing';
-        }),
+          '.job-detail-body > [aria-labelledby="activity-heading"]'].map((selector) => Boolean(document.querySelector(selector))),
+        sectionGap: (() => { const body = document.querySelector('.job-detail-body'); return body ? parseFloat(getComputedStyle(body).rowGap) || 0 : 0; })(),
         customField: Boolean(document.querySelector('#highlight-terms')),
         boxedFacts: (() => { const style = getComputedStyle(grid?.querySelector('.overview-cell')); return style.paddingTop === '16px' && style.backgroundColor !== 'rgba(0, 0, 0, 0)'; })(),
         colonDivider: (() => { const line = document.querySelector('.posting-colon-line'); return line?.textContent.trim() === 'Responsibilities:' && getComputedStyle(line).borderTopWidth === '1px'; })(),
@@ -289,18 +287,17 @@ try {
     const row = [...viewport.querySelectorAll('.job-row')][6];
     const key = row?.dataset.jobKey;
     const logo = row?.querySelector('.job-logo');
-    const headerLogo = document.querySelector('.detail-company-logo');
-    const headerTitle = document.querySelector('.detail-heading h1');
     const before = viewport.scrollTop;
-    viewport.scrollTop += 72;
+    viewport.scrollTop += 76;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const retained = [...viewport.querySelectorAll('.job-row')].find((item) => item.dataset.jobKey === key);
     return {
       sameRow: retained === row,
       sameLogo: retained?.querySelector('.job-logo') === logo,
-      scrolled: viewport.scrollTop === before + 72,
-      headerLogoSize: headerLogo?.getBoundingClientRect().height,
-      headerTitleSize: headerTitle ? Number.parseFloat(getComputedStyle(headerTitle).fontSize) : 0,
+      scrolled: viewport.scrollTop === before + 76,
+      // read after the scroll, the clicked job may still be swapping in
+      headerLogoSize: document.querySelector('.detail-company-logo')?.getBoundingClientRect().height,
+      headerTitleSize: Number.parseFloat(getComputedStyle(document.querySelector('.dossier-heading h1') || document.body).fontSize),
     };
   })()`);
   const logoFallback = await cdp.evaluate(`(async () => {
@@ -345,7 +342,7 @@ try {
   })()`);
   const scrolledSelection = await cdp.evaluate(`(async () => {
     const viewport = document.querySelector('#job-viewport');
-    viewport.scrollTop = 72 * 120;
+    viewport.scrollTop = 76 * 120;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const before = viewport.scrollTop;
     const row = [...viewport.querySelectorAll('.job-row')].find((item) => {
@@ -461,7 +458,7 @@ try {
       if (!setup || setup.disabled) return { error: 'blank-field setup was not offered' };
       setup.click();
       for (let attempt = 0; attempt < 50 && !document.querySelector('[data-profile-kind="fields"]'); attempt += 1) await wait(50);
-      const first = document.querySelector('[data-profile-kind="fields"][data-profile-index="0"]');
+      const first = document.querySelector('#quick-fill-sheet [data-profile-kind="fields"][data-profile-property="value"]');
       if (!first) return { error: 'blank fields were not created' };
       const before = await fetch('/api/v1/profile').then((response) => response.json()).then((data) => data.profile.fields);
       first.value = 'Audit Applicant';
@@ -488,15 +485,21 @@ try {
       if (attempt === 99) throw new Error("Queue did not finish rendering");
       await new Promise((resolveWait) => setTimeout(resolveWait, 50));
     }
-    const queue = await cdp.evaluate(`(() => {
+    const queue = await cdp.evaluate(`(async () => {
+      const jobs = await fetch('/api/v1/jobs').then((response) => response.json()).then((data) => data.jobs);
       const cards = [...document.querySelectorAll('.queue-card')];
       const before = cards.slice(0, 3).map((card) => card.dataset.queueKey);
+      // the amount when stated, a note once the posting is read without one
       const payFacts = cards.slice(0, 3).map((card) => {
-        const fact = card.querySelector('.queue-pay-fact');
-        return fact?.querySelector('dt')?.textContent.trim() === 'Pay'
-          && Boolean(fact.querySelector('dd')?.textContent.trim());
+        const job = jobs.find((item) => item.dedupe_key === card.dataset.queueKey);
+        const text = card.querySelector('.queue-pay')?.textContent.trim() || '';
+        if (job?.pay) return text.includes(job.pay);
+        return job?.pay_checked ? /not stated|unknown/i.test(text) : true;
       });
-      cards[0].querySelector('[data-queue-move="down"]')?.click();
+      // reorder lives in the card menu and on the drag handle
+      cards[0].querySelector('[data-menu-trigger]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.trim() === 'Move down')?.click();
       return { count: cards.length, before, payFacts };
     })()`);
     await new Promise((resolveWait) => setTimeout(resolveWait, 300));
@@ -509,31 +512,30 @@ try {
     }
     if (auditSessionNoProfile) {
       for (let attempt = 0; attempt < 100; attempt += 1) {
-        if (await cdp.evaluate("Boolean(document.querySelector('[data-session-see-requirements]'))")) break;
-        if (attempt === 99) throw new Error("Session requirements did not finish loading");
+        if (await cdp.evaluate("Boolean(document.querySelector('.session-job .posting-sections'))")) break;
+        if (attempt === 99) throw new Error("Session posting did not finish loading");
         await new Promise((resolveWait) => setTimeout(resolveWait, 50));
       }
     }
     const session = await cdp.evaluate(`(() => ({
-      navHidden: getComputedStyle(document.querySelector('.nav-rail')).display === 'none',
+      // the rail stays as icons so the way out is one click
+      navCollapsed: (document.querySelector('.sidebar')?.getBoundingClientRect().width || 0) <= 80,
       quickFillEmbedded: Boolean(document.querySelector('#session-quick-fill .copy-row')),
-      postingReview: Boolean(document.querySelector('.session-review h2')),
-      reviewWidth: Math.round(document.querySelector('.session-review')?.getBoundingClientRect().width || 0),
-      previewItems: document.querySelectorAll('.session-requirements li').length,
-      payFact: [...document.querySelectorAll('.session-facts dt')].some((item) => item.textContent.trim() === 'Pay'),
-      expandedPostingSections: document.querySelectorAll('.session-review .parsed-section[open]').length,
-      overviewWorkSpans: (() => { const cell = document.querySelector('.session-review .overview-cell[data-overview-kind="work"]'); return cell ? getComputedStyle(cell).gridColumnEnd === '-1' : false; })(),
+      postingReview: Boolean(document.querySelector('.session-job .posting-sections h2')),
+      reviewWidth: Math.round(document.querySelector('.session-job')?.getBoundingClientRect().width || 0),
+      previewItems: document.querySelectorAll('.session-job .at-glance li').length,
+      payFact: Boolean(document.querySelector('.session-facts li[title="Pay"]')?.textContent.trim()),
+      expandedPostingSections: [...document.querySelectorAll('.session-job .parsed-section[open]')].filter((item) => item.dataset.sectionKey !== 'requirements').length,
+      overviewWorkSpans: (() => { const cell = document.querySelector('.session-job .overview-cell[data-overview-kind="work"]'); return cell ? getComputedStyle(cell).gridColumnEnd === '-1' : false; })(),
       filledActions: document.querySelectorAll('.apply-session .filled-button').length,
       routeHeight: Math.round(document.querySelector('#route-view').getBoundingClientRect().height),
       jobVisible: (() => { const r = document.querySelector('.session-job')?.getBoundingClientRect(); return Boolean(r && r.top < innerHeight && r.bottom > 64); })(),
       horizontalOverflow: document.querySelector('#route-view').scrollWidth > document.querySelector('#route-view').clientWidth,
     }))()`);
+    // requirements are the part worth reading before applying, so they start open
     session.readFullOpens = await cdp.evaluate(`(() => {
-      const link = document.querySelector('[data-session-see-requirements]');
       const full = document.querySelector('.apply-session .parsed-section[data-section-key="requirements"]');
-      if (!link || !full) return false;
-      link.click();
-      return full.open;
+      return Boolean(full?.open);
     })()`);
     await cdp.evaluate(`(() => {
       window.open = () => ({});
@@ -567,7 +569,7 @@ try {
     }
     await cdp.evaluate("document.querySelector('[data-session-end]').click()");
     await new Promise((resolveWait) => setTimeout(resolveWait, 100));
-    const summary = await cdp.evaluate("document.querySelector('.session-summary')?.textContent || ''");
+    const summary = await cdp.evaluate("({ text: document.querySelector('.session-summary')?.textContent || '', sent: document.querySelectorAll('.session-summary .summary-list li').length })");
     applySession = { queue, session, prompt, compactSessionOverflow, summary };
   }
   let tracker = null;
@@ -577,15 +579,14 @@ try {
     });
     await cdp.call("Page.navigate", { url: `${base}/tracker` });
     for (let attempt = 0; attempt < 100; attempt += 1) {
-      if (await cdp.evaluate("Boolean(document.querySelector('.tracker-page .tracker-table'))")) break;
+      if (await cdp.evaluate("Boolean(document.querySelector('.tracker-page .tracker-list'))")) break;
       if (attempt === 99) throw new Error("Tracker did not finish rendering");
       await new Promise((resolveWait) => setTimeout(resolveWait, 50));
     }
     const table = await cdp.evaluate(`(() => ({
-      applications: document.querySelectorAll('.tracker-table tbody tr').length,
-      insights: document.querySelectorAll('.tracker-insights > div').length,
-      todayVisible: !document.querySelector('#today-strip').hidden,
-      columns: [...document.querySelectorAll('.tracker-table th')].map((item) => item.textContent.trim()),
+      applications: document.querySelectorAll('.tracker-list .tracker-row').length,
+      lanes: document.querySelectorAll('.tracker-list .lane-group').length,
+      columns: [...document.querySelectorAll('.tracker-list thead th')].map((item) => item.textContent.trim()),
     }))()`);
     await cdp.evaluate(`(() => {
       const input = document.querySelector('[data-next-step]');
@@ -595,19 +596,23 @@ try {
     await new Promise((resolveWait) => setTimeout(resolveWait, 300));
     await cdp.evaluate("document.querySelector('[data-tracker-view=\"board\"]').click()");
     await new Promise((resolveWait) => setTimeout(resolveWait, 100));
-    const board = await cdp.evaluate(`(() => ({
-      columns: document.querySelectorAll('.board-column').length,
-      cards: document.querySelectorAll('.board-card').length,
-      alternatives: document.querySelectorAll('[data-board-status-select]').length,
-      canRequeue: [...document.querySelectorAll('[data-board-status-select]')].every((select) => [...select.options].some((option) => option.value === 'queued')),
-    }))()`);
-    await cdp.evaluate("document.querySelector('[data-tracker-view=\"calibration\"]').click()");
+    const board = await cdp.evaluate(`(async () => {
+      const cards = [...document.querySelectorAll('.board-card')];
+      // every card has a menu, so nothing needs a drag
+      cards[0]?.querySelector('[data-menu-trigger]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const labels = [...document.querySelectorAll('.action-menu [role^="menuitem"]')].map((item) => item.textContent.trim());
+      document.querySelector('.action-menu')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return {
+        columns: document.querySelectorAll('.tracker-board > .board-lane').length,
+        cards: cards.length,
+        alternatives: cards.filter((card) => card.querySelector('[data-menu-trigger]')).length,
+        canRequeue: labels.includes('Back to queue'),
+      };
+    })()`);
+    await cdp.evaluate("document.querySelector('[data-tracker-view=\"calendar\"]').click()");
     await new Promise((resolveWait) => setTimeout(resolveWait, 100));
-    const calibration = await cdp.evaluate(`(() => ({
-      present: Boolean(document.querySelector('.calibration')),
-      guardrail: document.querySelector('.calibration-intro')?.textContent.includes('never changes scout scoring') || false,
-      bands: document.querySelectorAll('.calibration-grid article').length,
-    }))()`);
+    const calendar = await cdp.evaluate("Boolean(document.querySelector('.tracker-calendar .calendar-grid'))");
     await cdp.call("Emulation.setDeviceMetricsOverride", {
       width: 320, height: 800, deviceScaleFactor: 1, mobile: true,
     });
@@ -624,7 +629,7 @@ try {
       await new Promise((resolveWait) => setTimeout(resolveWait, 50));
     }
     const companyCount = await cdp.evaluate("document.querySelectorAll('.company-card').length");
-    await cdp.evaluate("document.querySelector('.company-card').click()");
+    await cdp.evaluate("document.querySelector('.company-card-link').click()");
     for (let attempt = 0; attempt < 100; attempt += 1) {
       if (await cdp.evaluate("Boolean(document.querySelector('.company-detail'))")) break;
       if (attempt === 99) throw new Error("Company detail did not finish rendering");
@@ -641,7 +646,7 @@ try {
       const controls = [...document.querySelectorAll('.company-detail button, .company-detail a[href], .company-detail input, .company-detail textarea, .company-detail select')]
         .filter((element) => element.getClientRects().length > 0);
       return {
-        protectedAccount: Boolean(document.querySelector('.protected-copy')),
+        protectedAccount: [...document.querySelectorAll('.company-rail .rail-empty')].some((item) => item.textContent.includes('protected profile access')),
         contacts: document.querySelectorAll('.contact-row').length,
         noteState: document.querySelector('#company-note-state')?.textContent || '',
         unnamedControls: controls.filter((element) => !(element.getAttribute('aria-label') || element.textContent.trim() || element.closest('label'))).length,
@@ -676,7 +681,7 @@ try {
       const applied = await waitFor('applied');
       return { firstApplying, queued, applying, applied, undoVisible: Boolean(document.querySelector('[data-snackbar-action]')) };
     })()`);
-    tracker = { table, board, calibration, trackerOverflow, companyCount, company, statusFlow };
+    tracker = { table, board, calendar, trackerOverflow, companyCount, company, statusFlow };
   }
   let phase6 = null;
   if (auditEligibility) {
@@ -691,31 +696,48 @@ try {
     }
     const reading = await cdp.evaluate(`(() => ({
       atGlance: document.querySelectorAll('.at-glance li').length,
-      matched: document.querySelectorAll('.skill-chips > span').length,
-      provenance: [...document.querySelectorAll('.requirement-evidence small')].map((item) => item.textContent.trim()),
-      band: document.querySelector('.skill-match .section-heading p')?.textContent.trim() || '',
+      matched: document.querySelectorAll('.skill-chips > .skill-chip:not(.is-missing)').length,
+      provenance: [...document.querySelectorAll('.skill-chips > .skill-chip')].map((item) => item.title.trim()),
     }))()`);
     await cdp.call("Page.navigate", { url: `${base}/profile` });
     for (let attempt = 0; attempt < 100; attempt += 1) {
-      if (await cdp.evaluate("Boolean(document.querySelector('#rule-form'))")) break;
+      if (await cdp.evaluate("Boolean(document.querySelector('#rule-add'))")) break;
       if (attempt === 99) throw new Error("Profile rules did not finish rendering");
       await new Promise((resolveWait) => setTimeout(resolveWait, 50));
     }
     const rules = await cdp.evaluate(`(async () => {
-      const form = document.querySelector('#rule-form');
-      form.elements.name.value = 'Systems titles';
-      form.elements.kind.value = 'tag_title';
-      form.elements.pattern.value = 'Engineer';
-      form.elements.value.value = 'Systems';
-      form.requestSubmit();
-      await new Promise((resolveWait) => setTimeout(resolveWait, 700));
+      const pause = (ms) => new Promise((resolveWait) => setTimeout(resolveWait, ms));
+      const dialog = document.querySelector('#edit-dialog');
+      const fill = (name, value) => {
+        const field = dialog.querySelector('[name="' + name + '"]');
+        field.value = value;
+        field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+      };
+      document.querySelector('#rule-add').click();
+      await pause(100);
+      fill('kind', 'tag_title');
+      fill('pattern', 'Engineer');
+      fill('value', 'Systems');
+      document.querySelector('#edit-submit').click();
+      await pause(700);
       const jobs = await fetch('/api/v1/jobs').then((response) => response.json()).then((data) => data.jobs);
+      const company = jobs.find((job) => job.company)?.company || '';
+      document.querySelector('#rank-add-boost').click();
+      await pause(100);
+      fill('pattern', company);
+      fill('points', '30');
+      document.querySelector('#edit-submit').click();
+      await pause(700);
+      const named = (element) => element.getAttribute('aria-label') || element.textContent.trim() || element.closest('label')
+        || (element.getAttribute('aria-labelledby') || '').split(' ').some((id) => document.getElementById(id)?.textContent.trim());
       const controls = [...document.querySelectorAll('.profile-page button, .profile-page input, .profile-page select')]
         .filter((element) => element.getClientRects().length > 0);
       return {
-        count: document.querySelectorAll('.rule-card').length,
+        count: document.querySelectorAll('.rule-row').length,
+        chips: document.querySelectorAll('.rank-chip').length,
+        dialogClosed: !dialog.open,
         tagged: jobs.filter((job) => job.tags?.includes('Systems')).length,
-        unnamedControls: controls.filter((element) => !(element.getAttribute('aria-label') || element.textContent.trim() || element.closest('label'))).length,
+        unnamedControls: controls.filter((element) => !named(element)).length,
       };
     })()`);
     await cdp.call("Emulation.setDeviceMetricsOverride", {
@@ -741,11 +763,12 @@ try {
       await new Promise((resolveWait) => setTimeout(resolveWait, 60));
       const measured = await cdp.evaluate(`(() => {
         document.querySelector('#job-title').textContent = 'Data Engineer / Data Platform Engineer Intern — Spring 2027';
-        document.querySelector('.detail-heading > a').textContent = 'Dow Chemical Company';
-        document.querySelector('.detail-location').textContent = 'Champaign, Illinois';
+        document.querySelector('.dossier-byline > .company-name').textContent = 'Dow Chemical Company';
+        const place = document.querySelector('.dossier-byline > span:last-child:not(.row-dot)');
+        if (place) place.textContent = 'Champaign, Illinois';
         const box = (selector) => document.querySelector(selector)?.getBoundingClientRect();
-        const header = box('.global-header');
-        const children = [...document.querySelector('.global-header').children].filter((item) => !item.hidden).map((item) => item.getBoundingClientRect());
+        const header = box('.topbar');
+        const children = [...document.querySelector('.topbar').children].filter((item) => !item.hidden && item.getClientRects().length).map((item) => item.getBoundingClientRect());
         const title = box('#job-title');
         const actions = box('.detail-actions');
         const h1 = document.querySelector('#job-title');
@@ -788,8 +811,8 @@ try {
         await cdp.call("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
         await new Promise((resolveWait) => setTimeout(resolveWait, 30));
         const measured = await cdp.evaluate(`(() => {
-          const header = document.querySelector('.global-header').getBoundingClientRect();
-          const children = [...document.querySelector('.global-header').children].filter((item) => !item.hidden).map((item) => item.getBoundingClientRect());
+          const header = document.querySelector('.topbar').getBoundingClientRect();
+          const children = [...document.querySelector('.topbar').children].filter((item) => !item.hidden && item.getClientRects().length).map((item) => item.getBoundingClientRect());
           const main = document.querySelector('#route-view');
           return {
             horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
@@ -837,13 +860,13 @@ try {
   const failures = [];
   if (jobCount !== fixture.count) failures.push(`expected ${fixture.count} jobs, got ${jobCount}`);
   if (desktop.renderedRows >= 50) failures.push(`virtual list rendered ${desktop.renderedRows} rows`);
-  if (desktop.rowHeights.some((height) => height !== 72)) failures.push(`row heights were ${desktop.rowHeights.join(", ")}`);
+  if (desktop.rowHeights.some((height) => height !== 76)) failures.push(`row heights were ${desktop.rowHeights.join(", ")}`);
   if (desktop.titleIndent !== "0px") failures.push(`job title has unwanted indent: ${desktop.titleIndent}`);
   if (new Set(desktop.rowTops).size !== desktop.rowTops.length) failures.push("virtual rows overlap at the same position");
   if (desktop.selectedBefore === selectedAfter) failures.push("next-job shortcut did not update the reading pane");
   if (scrolledSelection.error || scrolledSelection.after !== scrolledSelection.before || scrolledSelection.actual !== scrolledSelection.expected || scrolledSelection.route !== scrolledSelection.key) failures.push(`scrolled row selection failed: ${JSON.stringify(scrolledSelection)}`);
   if (!logoScroll.sameRow || !logoScroll.sameLogo || !logoScroll.scrolled) failures.push(`scroll remounted a visible company logo: ${JSON.stringify(logoScroll)}`);
-  if (logoScroll.headerLogoSize !== 80 || logoScroll.headerTitleSize !== 28) failures.push(`job header logo or title size regressed: ${JSON.stringify(logoScroll)}`);
+  if (logoScroll.headerLogoSize !== 52 || logoScroll.headerTitleSize !== 26) failures.push(`job header logo or title size regressed: ${JSON.stringify(logoScroll)}`);
   if (!logoFallback.pending || !logoFallback.loaded || !logoFallback.failed) failures.push(`company logo fallback failed: ${JSON.stringify(logoFallback)}`);
   if (copiedList.lines !== jobCount || !copiedList.containsPostingUrl || !copiedList.fresh || !copiedList.single || !copiedList.multiple || !copiedList.deselected || !copiedList.cleared) failures.push(`copy scopes or selection failed: ${JSON.stringify(copiedList)}`);
   const observedLcp = desktop.lcp || renderReadyMs;
@@ -856,8 +879,8 @@ try {
   if (auditOverview && (overview.columns !== 2 || !overview.labels.includes("Skills") || !overview.values.includes("Python, leadership"))) failures.push(`overview fact grid failed: ${JSON.stringify(overview)}`);
   if (auditOverview && (!overview.highlighted.includes("Claude") || !overview.highlighted.includes("Codex") || overview.customField)) failures.push(`automatic highlighting failed: ${JSON.stringify(overview)}`);
   if (auditOverview && (!overview.overviewHighlighted.includes("Python") || !overview.overviewHighlighted.includes("security clearance") || overview.cachedButtonVisible)) failures.push(`overview loading or highlighting failed: ${JSON.stringify(overview)}`);
-  if (auditOverview && (!overview.highlightCategories.some((kind) => kind.includes("posting-highlight--stack")) || !overview.highlightKey.includes("Stack match") || overview.brandSize !== 48)) failures.push(`highlight colors or brand size failed: ${JSON.stringify(overview)}`);
-  if (auditOverview && overview.dividers.some((width) => width !== '1px')) failures.push(`reading pane dividers missing: ${JSON.stringify(overview.dividers)}`);
+  if (auditOverview && (!overview.highlightCategories.some((kind) => kind.includes("posting-highlight--stack")) || !overview.highlightKey.includes("Stack match") || overview.brandSize !== 28)) failures.push(`highlight colors or brand size failed: ${JSON.stringify(overview)}`);
+  if (auditOverview && (overview.sections.includes(false) || overview.sectionGap < 24)) failures.push(`reading pane sections missing or crowded: ${JSON.stringify({ sections: overview.sections, gap: overview.sectionGap })}`);
   if (auditOverview && (!overview.boxedFacts || !overview.colonDivider)) failures.push(`overview boxes or colon-line divider missing: ${JSON.stringify(overview)}`);
   if (quickFill?.error) failures.push(quickFill.error);
   if (emptyQuickFill?.error || (auditEmptyQuickFill && (emptyQuickFill?.count !== 13 || !emptyQuickFill?.blankBeforeEdit || emptyQuickFill?.savedName !== 'Audit Applicant' || !emptyQuickFill?.copyTargetVisible))) failures.push(`blank Quick-fill setup failed: ${JSON.stringify(emptyQuickFill)}`);
@@ -871,36 +894,37 @@ try {
   if (auditApplySession && applySession?.queue.before[0] === applySession?.queue.after[0]) failures.push("queue reorder did not persist in the UI");
   if (auditApplySession && !applySession?.queue.payFacts.every(Boolean)) failures.push("queue cards omitted pay status");
   if (auditApplySession && !applySession?.session.payFact) failures.push("application session omitted pay status");
-  if (auditApplySession && !applySession?.session.navHidden) failures.push("application session did not hide app chrome");
+  if (auditApplySession && !applySession?.session.navCollapsed) failures.push("application session did not collapse app chrome");
   if (auditApplySession && (applySession?.session.routeHeight < 600 || !applySession?.session.jobVisible || applySession?.session.horizontalOverflow)) failures.push(`application session content is clipped: ${JSON.stringify(applySession?.session)}`);
   if (auditApplySession && !auditSessionNoProfile && !applySession?.session.quickFillEmbedded) failures.push("Quick-fill was not embedded in the session");
   if (auditApplySession && auditSessionNoProfile && !applySession?.session.postingReview) failures.push("production session had no posting review");
   if (auditApplySession && auditSessionNoProfile && (applySession?.session.reviewWidth < 480 || applySession?.session.previewItems > 4 || applySession?.session.expandedPostingSections)) failures.push(`production session is not compact: ${JSON.stringify(applySession?.session)}`);
-  if (auditApplySession && auditSessionNoProfile && !applySession?.session.readFullOpens) failures.push("requirements preview did not open the full section");
+  if (auditApplySession && auditSessionNoProfile && !applySession?.session.readFullOpens) failures.push("requirements did not start open");
   if (auditApplySession && auditSessionNoProfile && auditOverview && !applySession?.session.overviewWorkSpans) failures.push("session overview responsibilities did not span the review pane");
   if (auditApplySession && applySession?.session.filledActions !== 1) failures.push("application session has more than one filled action");
-  if (auditApplySession && (!applySession?.prompt.visible || applySession?.prompt.resumeOptions < (auditSessionNoProfile ? 1 : 2))) failures.push("submission prompt or resume selector missing");
+  if (auditApplySession && (!applySession?.prompt.visible || applySession?.prompt.resumeOptions < (auditSessionNoProfile ? 0 : 2))) failures.push("submission prompt or resume selector missing");
   if (auditApplySession && applySession?.prompt.filledActions !== 1) failures.push("submission prompt has more than one filled action");
   if (auditApplySession && applySession?.compactSessionOverflow) failures.push("compact application session overflowed horizontally");
-  if (auditApplySession && !applySession?.summary.includes("applied to 1 role")) failures.push("session summary did not record the application");
-  if (auditTracker && tracker?.table.applications < 1) failures.push("tracker table has no applications");
-  if (auditTracker && tracker?.table.insights !== 4) failures.push("tracker insights are incomplete");
-  if (auditTracker && (tracker?.table.columns.length !== 9 || tracker?.table.columns[2] !== "Status" || tracker?.table.columns[8] !== "Actions")) failures.push("tracker table status controls are incomplete");
-  if (auditTracker && tracker?.board.columns !== 5) failures.push("tracker board columns are incomplete");
+  if (auditApplySession && applySession?.summary.sent !== 1) failures.push("session summary did not record the application");
+  if (auditTracker && tracker?.table.applications < 1) failures.push("tracker list has no applications");
+  if (auditTracker && (tracker?.table.columns.length !== 4 || tracker?.table.columns[0] !== "Role" || tracker?.table.columns[3] !== "Actions")) failures.push(`tracker list columns changed: ${JSON.stringify(tracker?.table.columns)}`);
+  if (auditTracker && tracker?.board.columns !== 6) failures.push("tracker board lanes are incomplete");
   if (auditTracker && tracker?.board.cards !== tracker?.board.alternatives) failures.push("board drag cards lack keyboard alternatives");
   if (auditTracker && !tracker?.board.canRequeue) failures.push("board cards cannot return to the queue");
   if (auditTracker && (!tracker?.statusFlow.firstApplying || !tracker?.statusFlow.queued || !tracker?.statusFlow.applying || !tracker?.statusFlow.applied || !tracker?.statusFlow.undoVisible)) failures.push(`status correction flow failed: ${JSON.stringify(tracker?.statusFlow)}`);
-  if (auditTracker && (!tracker?.calibration.present || !tracker?.calibration.guardrail || tracker?.calibration.bands !== 3)) failures.push("score calibration view is incomplete");
+  if (auditTracker && !tracker?.calendar) failures.push("tracker calendar did not render");
   if (auditTracker && tracker?.trackerOverflow) failures.push("compact tracker overflowed horizontally");
   if (auditTracker && tracker?.companyCount !== 50) failures.push(`expected 50 companies, got ${tracker?.companyCount}`);
   if (auditTracker && !tracker?.company.protectedAccount) failures.push("protected ATS account state is missing");
   if (auditTracker && tracker?.company.contacts < 1) failures.push("company contact did not save");
-  if (auditTracker && tracker?.company.noteState !== "Saved automatically") failures.push("company note did not autosave");
+  if (auditTracker && tracker?.company.noteState !== "Saved") failures.push("company note did not autosave");
   if (auditTracker && tracker?.company.unnamedControls) failures.push("unnamed company controls found");
   if (auditEligibility && phase6?.reading.atGlance < 3) failures.push("at-a-glance extraction is incomplete");
   if (auditEligibility && phase6?.reading.matched < 1) failures.push("skill evidence is missing");
   if (auditEligibility && !phase6?.reading.provenance.includes("posting structure")) failures.push("requirement provenance is missing");
   if (auditEligibility && phase6?.rules.count !== 1) failures.push("rule did not save");
+  if (auditEligibility && phase6?.rules.chips !== 1) failures.push("boost did not save");
+  if (auditEligibility && !phase6?.rules.dialogClosed) failures.push("rule dialog stayed open");
   if (auditEligibility && phase6?.rules.tagged < 1) failures.push("tag rule did not apply");
   if (auditEligibility && phase6?.rules.unnamedControls) failures.push("unnamed Profile controls found");
   if (auditEligibility && phase6?.overflow) failures.push("compact Profile overflowed horizontally");

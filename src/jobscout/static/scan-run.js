@@ -120,21 +120,18 @@ const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;",
 export function scanMarkup(view) {
   if (!view.enabled) return "";
   let status;
-  if (view.running) status = `<p class="scan-state" data-scan-state="running"><span class="scan-dot" aria-hidden="true"></span>${esc(view.runningLine)}</p>`;
-  else if (view.lastLine) status = `<p class="scan-state" data-scan-state="${esc(safeState(view.lastState))}"><span class="scan-dot" aria-hidden="true"></span>${esc(view.lastLine)}</p>`;
-  else status = `<p class="scan-state" data-scan-state="none">${view.loading ? "Checking scan history." : "No scans recorded yet."}</p>`;
-  const trigger = view.triggerLine && !view.running ? `<p class="scan-note">${esc(view.triggerLine)}</p>` : "";
-  const reason = view.disabledReason ? `<p class="scan-note" id="scan-reason">${esc(view.disabledReason)}</p>` : "";
-  const error = view.error ? `<p class="scan-note scan-error" role="alert">${esc(view.error)}${view.showRetry ? ' <button class="text-button interactive" type="button" data-scan-retry>Try again</button>' : ""}</p>` : "";
-  const message = view.message ? `<p class="scan-note scan-error">${esc(view.message)}</p>` : "";
-  let actions;
-  if (view.confirming) {
-    actions = `<div class="scan-confirm" role="group" aria-labelledby="scan-confirm-text"><p id="scan-confirm-text">${esc(view.confirmText)}</p><div class="scan-buttons"><button class="filled-button interactive" type="button" data-scan-confirm${view.starting ? " disabled" : ""}>${view.starting ? "Starting" : "Confirm"}</button><button class="tonal-button interactive" type="button" data-scan-cancel${view.starting ? " disabled" : ""}>Cancel</button></div></div>`;
-  } else {
-    const blocked = !view.canStart;
-    actions = `<div class="scan-buttons"><button class="tonal-button interactive" type="button" data-scan-start${blocked ? ' aria-disabled="true" aria-describedby="scan-reason"' : ""}>Scan now</button></div>`;
-  }
-  return `<section class="profile-section scan-section" id="scan-section" aria-labelledby="scan-title"><div class="section-heading"><div><h2 id="scan-title" tabindex="-1">Scanning</h2><p>JobSeer checks for new postings on a schedule. You can also run a check yourself.</p></div></div><div class="scan-card">${status}${trigger}${reason}${error}${message}${actions}</div></section>`;
+  if (view.running) status = `<p class="setting-title scan-state" data-scan-state="running"><span class="scan-dot" aria-hidden="true"></span>${esc(view.runningLine)}</p>`;
+  else if (view.lastLine) status = `<p class="setting-title scan-state" data-scan-state="${esc(safeState(view.lastState))}"><span class="scan-dot" aria-hidden="true"></span>${esc(view.lastLine)}</p>`;
+  else status = `<p class="setting-title scan-state" data-scan-state="none">${view.loading ? "Checking scan history." : "No scans recorded yet."}</p>`;
+  const trigger = view.triggerLine && !view.running ? `<p class="setting-detail">${esc(view.triggerLine)}</p>` : "";
+  const reason = view.disabledReason ? `<p class="setting-detail" id="scan-reason">${esc(view.disabledReason)}</p>` : "";
+  const error = view.error ? `<p class="setting-detail scan-error" role="alert">${esc(view.error)}${view.showRetry ? ' <button class="text-button interactive" type="button" data-scan-retry>Try again</button>' : ""}</p>` : "";
+  const message = view.message ? `<p class="setting-detail scan-error">${esc(view.message)}</p>` : "";
+  // the confirm takes its own row under the status
+  const confirm = view.confirming ? `<div class="setting-row scan-confirm" role="group" aria-labelledby="scan-confirm-text"><p class="setting-title" id="scan-confirm-text">${esc(view.confirmText)}</p><div class="scan-buttons"><button class="filled-button interactive" type="button" data-scan-confirm${view.starting ? " disabled" : ""}>${view.starting ? "Starting" : "Confirm"}</button><button class="ghost-button interactive" type="button" data-scan-cancel${view.starting ? " disabled" : ""}>Cancel</button></div></div>` : "";
+  const blocked = !view.canStart;
+  const start = view.confirming ? "" : `<button class="secondary-button interactive" type="button" data-scan-start${blocked ? ' aria-disabled="true" aria-describedby="scan-reason"' : ""}>Scan now</button>`;
+  return `<section class="settings-section" id="scan" aria-labelledby="scan-title" data-settings-section><h2 class="settings-heading" id="scan-title" tabindex="-1">Scan</h2><div class="settings-box"><div class="setting-row scan-row"><div class="setting-copy">${status}${trigger}${reason}${error}${message}</div>${start}</div>${confirm}</div></section>`;
 }
 
 // header seconds, header date, then body

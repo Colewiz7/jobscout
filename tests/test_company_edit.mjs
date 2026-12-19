@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { companyFilter, filterCompanies, linkHref, linkLabel, mergeCopy, mergeTargets } from "../src/jobscout/static/company-edit.js";
+import { applicationsOf, byStanding, companyFilter, companySort, companyTimeline, filterCompanies, isApplication, lastActivity, linkHref, linkLabel, mainLocation, mergeCopy, mergeTargets, openRoles, pastRoles, sortCompanies, standingJob } from "../src/jobscout/static/company-edit.js";
 
 const company = (name, extra = {}) => ({
   key: name.toLowerCase(), name, applications: [], postings: [], contacts_count: 0,
@@ -86,4 +86,133 @@ test("a link without a label shows its host", () => {
   assert.equal(linkLabel({ label: "Careers", url: "https://acme.example/jobs" }), "Careers");
   assert.equal(linkLabel({ label: "", url: "https://jobs.acme.example/x" }), "jobs.acme.example");
   assert.equal(linkLabel({ label: "", url: "nonsense" }), "nonsense");
+});
+
+const job = (key, status, extra = {}) => ({ dedupe_key: key, title: `Role ${key}`, status, closed: false, ...extra });
+
+test("the furthest status speaks for the company", () => {
+  const acme = company("Acme", { postings: [job("a", "rejected"), job("b", "applied"), job("c", "interviewing"), job("d", "new")] });
+  assert.equal(standingJob(acme).dedupe_key, "c");
+  assert.equal(standingJob(company("Quiet", { postings: [job("e", "new"), job("f", "archived")] })), null);
+  assert.equal(standingJob(company("Done", { postings: [job("g", "rejected")] })).dedupe_key, "g");
+});
+
+test("a tie goes to the newer update", () => {
+  const acme = company("Acme", { postings: [
+    job("a", "applied", { application_updated_at: "2026-01-02T00:00:00Z" }),
+    job("b", "applied", { application_updated_at: "2026-02-02T00:00:00Z" }),
+  ] });
+  assert.equal(standingJob(acme).dedupe_key, "b");
+});
+
+test("open roles skip closed, dismissed and tracked postings, newest first", () => {
+  const acme = company("Acme", { postings: [
+    job("a", "new", { first_seen: "2026-01-01T00:00:00Z" }),
+    job("b", "saved", { first_seen: "2026-03-01T00:00:00Z" }),
+    job("c", "new", { closed: true }),
+    job("d", "archived"),
+    job("e", "applied"),
+    job("f", "queued", { first_seen: "2026-02-01T00:00:00Z" }),
+  ] });
+  assert.deepEqual(openRoles(acme).map((item) => item.dedupe_key), ["b", "f", "a"]);
+});
+
+test("unknown sorts fall back to status", () => {
+  assert.equal(companySort("open"), "open");
+  assert.equal(companySort("shoe size"), "standing");
+  assert.equal(companySort(null), "standing");
+});
+
+test("status sort puts live pipelines first and rejections last", () => {
+  const list = [
+    company("Zed", { postings: [job("z", "rejected")] }),
+    company("Yonder", { postings: [job("y", "new")] }),
+    company("Xeno", { postings: [job("x", "offer")] }),
+    company("Wren", { postings: [job("w", "queued")] }),
+  ];
+  assert.deepEqual(sortCompanies(list).map((item) => item.name), ["Xeno", "Wren", "Yonder", "Zed"]);
+});
+
+test("the other sorts order by activity, name and open roles", () => {
+  const list = [
+    company("Bravo", { postings: [job("b1", "new", { first_seen: "2026-01-05T00:00:00Z" })] }),
+    company("alpha", { postings: [job("a1", "new", { first_seen: "2026-01-01T00:00:00Z" }), job("a2", "new"), job("a3", "new")] }),
+    company("Charlie", { postings: [job("c1", "applied", { applied_at: "2026-02-01T00:00:00Z" })] }),
+  ];
+  assert.deepEqual(sortCompanies(list, "recent").map((item) => item.name), ["Charlie", "Bravo", "alpha"]);
+  assert.deepEqual(sortCompanies(list, "name").map((item) => item.name), ["alpha", "Bravo", "Charlie"]);
+  assert.deepEqual(sortCompanies(list, "open").map((item) => item.name), ["alpha", "Bravo", "Charlie"]);
+  assert.equal(lastActivity(company("Empty")), 0);
+  assert.notEqual(sortCompanies(list), list, "sorting copies");
+});
+
+test("the main location is the most common one", () => {
+  const acme = company("Acme", { postings: [job("a", "new", { location: "Austin, TX" }), job("b", "new", { location: " Remote " }), job("c", "new", { location: "Remote" }), job("d", "new")] });
+  assert.equal(mainLocation(acme), "Remote");
+  assert.equal(mainLocation(company("Empty")), "");
+});
+
+test("the timeline puts open items first and the past newest first", () => {
+  const now = Date.parse("2026-03-10T12:00:00Z");
+  const acme = company("Acme", {
+    postings: [
+      job("a", "interviewing", { title: "Ground Software", applied_at: "2026-02-01T00:00:00Z", application_updated_at: "2026-02-20T00:00:00Z" }),
+      job("b", "applied", { title: "Test Automation", applied_at: "2026-02-10T00:00:00Z", application_updated_at: "2026-02-10T00:00:00Z" }),
+    ],
+    contacts: [
+      { name: "Marcus Bell", source: "manual", created_at: "2026-01-15T00:00:00Z" },
+      { name: "Imported Person", source: "linkedin_csv", created_at: "2026-01-16T00:00:00Z" },
+    ],
+  });
+  const interviews = [
+    { dedupe_key: "a", starts_at: "2026-03-12T19:00:00Z", notes: "Technical screen\nbring notes" },
+    { dedupe_key: "a", starts_at: "2026-02-25T19:00:00Z", notes: "" },
+    { dedupe_key: "a", starts_at: "2026-03-11T19:00:00Z", cancelled_at: "2026-03-01T00:00:00Z" },
+    { dedupe_key: "elsewhere", starts_at: "2026-03-11T19:00:00Z" },
+  ];
+  const reminders = [
+    { dedupe_key: "b", due_at: "2026-03-09T00:00:00Z", status: "pending", note: "" },
+    { dedupe_key: "b", due_at: "2026-03-01T00:00:00Z", status: "done", note: "" },
+  ];
+  const events = companyTimeline(acme, { interviews, reminders, now });
+  assert.deepEqual(events.map((event) => [event.label, Boolean(event.open)]), [
+    ["Follow up · Test Automation", true],
+    ["Technical screen", true],
+    ["Interview", false],
+    ["Interviewing · Ground Software", false],
+    ["Applied · Test Automation", false],
+    ["Applied · Ground Software", false],
+    ["Added Marcus Bell", false],
+  ]);
+});
+
+test("a timeline needs nothing but the company", () => {
+  assert.deepEqual(companyTimeline(company("Empty")), []);
+});
+
+test("past roles keep closed and dismissed postings that were never tracked", () => {
+  const acme = company("Acme", { postings: [
+    job("a", "new", { closed: true, first_seen: "2026-01-01T00:00:00Z" }),
+    job("b", "archived", { first_seen: "2026-02-01T00:00:00Z" }),
+    job("c", "rejected", { closed: true }),
+    job("d", "new"),
+  ] });
+  assert.deepEqual(pastRoles(acme).map((item) => item.dedupe_key), ["b", "a"]);
+});
+
+test("applications order live ones first and rejections last", () => {
+  const list = [
+    job("a", "rejected", { application_updated_at: "2026-03-01T00:00:00Z" }),
+    job("b", "applied", { application_updated_at: "2026-01-01T00:00:00Z" }),
+    job("c", "applied", { application_updated_at: "2026-02-01T00:00:00Z" }),
+    job("d", "interviewing"),
+  ];
+  assert.deepEqual([...list].sort(byStanding).map((item) => item.dedupe_key), ["d", "c", "b", "a"]);
+});
+
+test("applications come from the postings' live statuses", () => {
+  const acme = company("Acme", { applications: [job("stale", "applied")], postings: [job("a", "new"), job("b", "applied"), job("c", "offer"), job("d", "queued")] });
+  assert.deepEqual(applicationsOf(acme).map((item) => item.dedupe_key), ["c", "b"]);
+  assert.equal(isApplication(job("x", "rejected")), true);
+  assert.equal(isApplication(job("x", "queued")), false);
 });

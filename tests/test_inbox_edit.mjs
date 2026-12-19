@@ -50,7 +50,7 @@ test("moving an id clamps to the ends", () => {
 
 test("each rule kind explains its value", () => {
   assert.match(ruleValueHelp("tag_title"), /tag/);
-  assert.match(ruleValueHelp("boost_company"), /1 to 100/);
+  assert.match(ruleValueHelp("boost_company"), /-100 to 100/);
   assert.match(ruleValueHelp("archive_title"), /ignore/);
 });
 

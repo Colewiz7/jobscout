@@ -58,7 +58,7 @@ export const RULE_KINDS = [
 // what the value field means
 export function ruleValueHelp(kind) {
   if (kind === "tag_title") return "The tag to add, up to 40 characters.";
-  if (kind === "boost_company") return "Ranking points to add, from 1 to 100.";
+  if (kind === "boost_company") return "Points from -100 to 100. Below zero sinks the company.";
   return "Archive rules ignore this.";
 }
 

@@ -94,7 +94,7 @@ test("redirected probe makes one fetch and caches nothing", async () => {
 });
 
 test("a later redirected asset rejects without partial cache", async () => {
-  const sw = load((path) => (path === "/static/fonts/rubik-latin.woff2" ? fakeResponse({ ok: false, type: "opaqueredirect" }) : realResponse(path)));
+  const sw = load((path) => (path === "/static/fonts/ibm-plex-sans-latin.woff2" ? fakeResponse({ ok: false, type: "opaqueredirect" }) : realResponse(path)));
   await assert.rejects(sw.install());
   assert.equal([...sw.stores.values()].reduce((n, s) => n + s.size, 0), 0);
 });

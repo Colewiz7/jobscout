@@ -1,10 +1,10 @@
 // one menu, three ways in
 import { placeMenu, stepIndex, typeahead } from "./menu-logic.js";
-import { ariaKeyshortcuts, formatShortcut, isTextEntry, matchShortcut } from "./shortcuts.js";
+import { ariaKeyshortcuts, isTextEntry, matchShortcut } from "./shortcuts.js";
 
+const TICK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
 const LONG_PRESS = 500;
 const SLOP = 10;
-const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 // a popout window gets its own
 const menus = new Map();
@@ -41,10 +41,12 @@ function itemNode(item, index) {
   if (item.checked !== undefined) button.setAttribute("aria-checked", String(item.checked));
   if (item.disabled) button.setAttribute("aria-disabled", "true");
   if (item.shortcut) button.setAttribute("aria-keyshortcuts", ariaKeyshortcuts(item.shortcut));
+  // the tick takes the icon's place
   const check = doc.createElement("span");
   check.className = "menu-check";
   check.setAttribute("aria-hidden", "true");
-  if (item.checked) check.textContent = "✓";
+  if (item.checked) check.innerHTML = TICK;
+  else if (item.icon) check.innerHTML = item.icon;
   const label = doc.createElement("span");
   label.className = "menu-label";
   label.textContent = item.label;
@@ -54,13 +56,6 @@ function itemNode(item, index) {
     hint.className = "menu-hint";
     hint.textContent = item.hint;
     button.append(hint);
-  }
-  if (item.shortcut) {
-    const key = doc.createElement("kbd");
-    key.className = "menu-shortcut";
-    key.setAttribute("aria-hidden", "true");
-    key.textContent = formatShortcut([].concat(item.shortcut)[0], mac);
-    button.append(key);
   }
   return button;
 }
