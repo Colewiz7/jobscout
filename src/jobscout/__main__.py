@@ -594,6 +594,19 @@ def cmd_process_taglines(args) -> int:
     return 0
 
 
+def cmd_schedule(args) -> int:
+    from . import schedule
+
+    if not os.environ.get("DATABASE_URL"):
+        log.error("DATABASE_URL is not set")
+        return 2
+    try:
+        return schedule.main()
+    except ValueError as error:
+        log.error("%s", error)
+        return 2
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="jobscout")
     parser.add_argument("--config", default=None, help="path to filters YAML")
@@ -622,6 +635,7 @@ def main(argv=None) -> int:
     tagline_parser.add_argument("--limit", type=int, default=10)
     tagline_parser.add_argument("--now", action="store_true", help="run outside the quiet morning window")
     sub.add_parser("selftest", help="import and filter smoke test")
+    sub.add_parser("schedule", help="run scans and upkeep on a timer, for setups without CronJobs")
 
     args = parser.parse_args(argv)
     logging.basicConfig(
@@ -641,6 +655,7 @@ def main(argv=None) -> int:
         "process-overviews": cmd_process_overviews,
         "process-taglines": cmd_process_taglines,
         "check": cmd_check,
+        "schedule": cmd_schedule,
         None: cmd_run,
     }[args.command](args)
 
