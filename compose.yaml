@@ -1,0 +1,65 @@
+# JobSeer with Docker: cp .env.example .env, set the two passwords, docker compose up -d
+name: jobseer
+
+x-jobseer: &jobseer
+  image: ${JOBSEER_IMAGE:-ghcr.io/colewiz7/jobseer:latest}
+  build: .
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql://jobseer:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/jobseer
+  read_only: true
+  tmpfs: [/tmp]
+  # lets JOBSCOUT_LLM_URL reach ollama on the host
+  extra_hosts:
+    - host.docker.internal:host-gateway
+  # uncomment to use your own filters, then set JOBSCOUT_CONFIG=/etc/jobseer/filters.yaml
+  # volumes:
+  #   - ./config/filters.yaml:/etc/jobseer/filters.yaml:ro
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: jobseer
+      POSTGRES_DB: jobseer
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jobseer -d jobseer"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    <<: *jobseer
+    command: [migrate]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  dashboard:
+    <<: *jobseer
+    command: [dashboard]
+    ports:
+      - "${JOBSEER_BIND:-127.0.0.1}:${JOBSEER_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')"]
+      interval: 10s
+      start_period: 5s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  scout:
+    <<: *jobseer
+    command: [schedule]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  db:
