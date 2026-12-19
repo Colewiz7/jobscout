@@ -47,8 +47,7 @@ def due(tasks: list[Task], now: float) -> list[Task]:
 
 def run_task(task: Task) -> int:
     code = subprocess.call([sys.executable, "-m", "jobscout", *task.args])
-    # 4 is a scan with no ntfy set
-    if code not in (0, 4):
+    if code != 0:
         log.warning("%s exited %d, trying again in %ds", task.name, code, task.every)
     return code
 

@@ -21,10 +21,13 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def run(monkeypatch):
-    def go(bucket):
+    def go(bucket, ntfy=("http://ntfy.invalid", "t")):
         monkeypatch.setenv("DATABASE_URL", DSN)
-        monkeypatch.setenv("NTFY_URL", "http://ntfy.invalid")
-        monkeypatch.setenv("NTFY_TOPIC", "t")
+        for name, value in zip(("NTFY_URL", "NTFY_TOPIC"), ntfy):
+            if value:
+                monkeypatch.setenv(name, value)
+            else:
+                monkeypatch.delenv(name, raising=False)
         monkeypatch.setattr(cli.simplify, "fetch", lambda fetcher: {})
         monkeypatch.setattr(cli.boards_source, "fetch", lambda *a, **k: ([], set()))
         monkeypatch.setattr(cli.notify, "push", lambda *a, **k: go.pushed.append(a) or True)
@@ -305,3 +308,14 @@ def test_release_held_returns_jobs_that_pass_the_current_filters(conn, monkeypat
         assert dict(cur.fetchone()) == {"from_status": "archived", "to_status": "new"}
         cur.execute("select notified_at is not null as quiet from postings where dedupe_key = %s", (software.dedupe_key,))
         assert cur.fetchone()["quiet"]          # released, never pushed
+
+
+def test_no_ntfy_at_all_is_a_clean_run_that_pushes_nothing(conn, run):
+    assert run(FakeBucket({INBOX + "a.eml": FIXTURE}), ntfy=(None, None)) == 0
+    assert run.pushed == []
+    assert database.pending(conn)
+
+
+def test_half_an_ntfy_setup_still_fails_the_run(conn, run):
+    assert run(FakeBucket({INBOX + "a.eml": FIXTURE}), ntfy=("http://ntfy.invalid", None)) == 4
+    assert run.pushed == []
