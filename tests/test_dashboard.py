@@ -2709,3 +2709,72 @@ def test_a_hide_undo_token_works_once_and_only_for_its_own_hide(dashboard):
     assert after_first == ["demo:1"]
     assert expired.status_code == 409 and "passed" in expired.json()["error"]
     assert after_expiry == ["demo:1"]
+
+
+# --- password and no-login modes ---
+
+@pytest.fixture
+def password_dashboard():
+    try:
+        server = DashboardServer(("127.0.0.1", 0), DemoStore(), require_auth=True, auth="password", password="hunter2")
+    except PermissionError:
+        pytest.skip("the test sandbox does not permit a loopback listener")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield "http://127.0.0.1:%d" % server.server_address[1]
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=2)
+
+
+def test_password_mode_challenges_the_page_and_the_api(password_dashboard):
+    for path in ("/", "/api/v1/jobs"):
+        response = httpx.get(password_dashboard + path, timeout=2)
+        assert response.status_code == 401
+        assert response.headers["WWW-Authenticate"].startswith("Basic ")
+
+
+def test_password_mode_refuses_a_wrong_password(password_dashboard):
+    response = httpx.get(password_dashboard + "/api/v1/jobs", auth=("cole", "wrong"), timeout=2)
+    assert response.status_code == 401
+
+
+def test_password_mode_ignores_authentik_headers(password_dashboard):
+    assert httpx.get(password_dashboard + "/api/v1/jobs", headers=AUTH, timeout=2).status_code == 401
+
+
+def test_password_mode_lets_the_right_password_read_and_write(password_dashboard):
+    client = httpx.Client(base_url=password_dashboard, auth=("anyone", "hunter2"), timeout=2)
+    assert client.get("/").status_code == 200
+    session = client.get("/api/v1/session")
+    assert session.status_code == 200
+    assert client.get("/api/v1/jobs").status_code == 200
+
+
+def test_static_assets_stay_public_in_password_mode(password_dashboard):
+    assert httpx.get(password_dashboard + "/static/tokens.css", timeout=2).status_code == 200
+
+
+def test_password_mode_needs_a_password():
+    with pytest.raises(ValueError):
+        DashboardServer(("127.0.0.1", 0), DemoStore(), auth="password")
+
+
+def test_unknown_auth_mode_is_refused():
+    with pytest.raises(ValueError):
+        DashboardServer(("127.0.0.1", 0), DemoStore(), auth="basic")
+
+
+def test_no_login_mode_serves_without_credentials():
+    try:
+        server = DashboardServer(("127.0.0.1", 0), DemoStore(), require_auth=True, auth="none")
+    except PermissionError:
+        pytest.skip("the test sandbox does not permit a loopback listener")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert httpx.get("http://127.0.0.1:%d/api/v1/jobs" % server.server_address[1], timeout=2).status_code == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

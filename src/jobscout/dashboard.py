@@ -1,6 +1,7 @@
 """Dependency-free HTTP boundary for the JobSeer application workspace."""
 from __future__ import annotations
 
+import base64
 import contextlib
 import copy
 import dataclasses
@@ -576,6 +577,9 @@ def _with_checks(profile: dict) -> dict:
 
 SCAN_RUN_LIMIT = 5
 SCAN_CLAIM_GRACE = 60
+
+
+AUTH_MODES = ("authentik", "password", "none")
 
 
 def _env_enabled(name: str) -> bool:
@@ -2783,6 +2787,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def _auth_user(self) -> str | None:
         if not self.app.require_auth:
             return "demo"
+        if self.app.auth == "none":
+            return "local"
+        if self.app.auth == "password":
+            return self._password_user()
         # Authentik 2026.5's proxy provider does not expose a signed identity
         # JWT. Its documented contract is a set of X-authentik-* headers, so
         # accept those only when the request also carries the provider metadata
@@ -2797,13 +2805,30 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return None
         return username
 
+    def _password_user(self) -> str | None:
+        scheme, _, encoded = self.headers.get("Authorization", "").partition(" ")
+        if scheme.lower() != "basic":
+            return None
+        try:
+            username, _, given = base64.b64decode(encoded, validate=True).decode().partition(":")
+        except (ValueError, UnicodeDecodeError):
+            return None
+        if not hmac.compare_digest(given.encode(), self.app.password.encode()):
+            return None
+        return username or "jobseer"
+
+    def _challenge(self) -> dict[str, str]:
+        if self.app.auth != "password":
+            return {}
+        return {"WWW-Authenticate": 'Basic realm="JobSeer", charset="UTF-8"'}
+
     def _require_api_auth(self) -> str | None:
         user = self._auth_user()
         if user is None:
-            self._error(
-                HTTPStatus.UNAUTHORIZED,
-                "Authentik session missing. Open JobSeer through its protected URL.",
-            )
+            message = "Authentik session missing. Open JobSeer through its protected URL."
+            if self.app.auth == "password":
+                message = "Sign in with the JobSeer password."
+            self._json({"error": message}, HTTPStatus.UNAUTHORIZED, self._challenge())
         return user
 
     def _same_origin(self) -> bool:
@@ -3346,6 +3371,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._json({"ok": ok}, HTTPStatus.OK if ok else HTTPStatus.SERVICE_UNAVAILABLE)
             return
         if self._is_app_route(parsed.path):
+            # ask on page load, not first api call
+            if self.app.auth == "password" and self._require_api_auth() is None:
+                return
             self._static("index.html")
             return
         self._error(HTTPStatus.NOT_FOUND, "not found")
@@ -4257,15 +4285,23 @@ class DashboardServer(ThreadingHTTPServer):
         store,
         *,
         require_auth: bool = True,
+        auth: str = "authentik",
+        password: str | None = None,
         authentik_app: str = "jobseer",
         authentik_user: str | None = None,
         quick_fill_enabled: bool = False,
         overviews: OverviewService | None = None,
         scan_launcher=None,
     ):
+        if auth not in AUTH_MODES:
+            raise ValueError("auth must be one of %s" % ", ".join(AUTH_MODES))
+        if auth == "password" and not password:
+            raise ValueError("password auth needs a password")
         super().__init__(address, DashboardHandler)
         self.store = store
         self.require_auth = require_auth
+        self.auth = auth
+        self.password = password
         self.authentik_app = authentik_app
         self.authentik_user = authentik_user
         self.quick_fill_enabled = quick_fill_enabled
@@ -4305,6 +4341,14 @@ def serve(
 ) -> None:
     demo_count = int(os.environ.get("JOBSCOUT_DEMO_COUNT", "2"))
     demo_seed = int(os.environ.get("JOBSCOUT_DEMO_SEED", "0"))
+    auth = os.environ.get("JOBSCOUT_AUTH", "authentik").strip().lower()
+    password = os.environ.get("JOBSCOUT_PASSWORD") or None
+    if auth not in AUTH_MODES:
+        raise SystemExit("JOBSCOUT_AUTH must be one of %s" % ", ".join(AUTH_MODES))
+    if auth == "password" and not password and not demo:
+        raise SystemExit("JOBSCOUT_AUTH=password needs JOBSCOUT_PASSWORD")
+    if auth == "none" and not demo:
+        log.warning("JOBSCOUT_AUTH=none: anyone who can reach port %d can use JobSeer", port)
     store = DemoStore(count=demo_count, seed=demo_seed, profile_path=profile_path) if demo else PostgresStore(dsn or "")
     launcher = None
     if _env_enabled("JOBSCOUT_SCOUT_TRIGGER_ENABLED"):
@@ -4315,6 +4359,8 @@ def serve(
         (host, port),
         store,
         require_auth=not demo,
+        auth="none" if demo else auth,
+        password=password,
         authentik_app=os.environ.get("JOBSCOUT_AUTHENTIK_APP", "jobseer"),
         authentik_user=os.environ.get("JOBSCOUT_AUTHENTIK_USER"),
         quick_fill_enabled=_env_enabled("JOBSCOUT_QUICK_FILL_ENABLED"),
