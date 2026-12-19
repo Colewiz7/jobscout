@@ -20,7 +20,7 @@ import { boardUndoOrders, cancelAnnouncement, columnKeys, createLoadGate, create
 import { adoptIds, applyOp, eligibilityWarning, fieldKey, itemId, limitReason, mergeDocuments, newId, opKeys, PROFILE_KINDS, referenceWarning, renameOverrides, restoredMessage, withOrder } from "./profile-edit.js";
 import { conflictMessage, createSaveQueue } from "./save-queue.js";
 import { changedFields, fromLocalInput, pickFields, toLocalInput } from "./record-edit.js";
-import { COMPANY_FILTERS, COMPANY_SORTS, applicationsOf, companyFilter, companySort, companyTimeline, filterCompanies, isApplication, linkHref, linkLabel, mainLocation, mergeCopy, mergeTargets, openRoles, pastRoles, sortCompanies, standingJob } from "./company-edit.js";
+import { COMPANY_FILTERS, COMPANY_SORTS, applicationsOf, companyFilter, companySort, companyTimeline, filterCompanies, isApplication, linkHref, linkLabel, mainLocation, mergeCopy, mergeTargets, placeLabel, openRoles, pastRoles, sortCompanies, standingJob } from "./company-edit.js";
 import { cleanTag, hasTag, moveId, nextStepPayload, paneJob, removableTags, ruleValueHelp, tagOptions, withManualTag } from "./inbox-edit.js";
 import { ACCENTS, ALERT_KINDS, START_ROUTES, THEMES, documentDetail, filterAlerts, identity, rankPoints, rankRules, readAccent, readAlerts, readStart, readTheme, rowOrder, ruleSentence, storyWords, wordCount, youFields } from "./settings.js";
 import { burstFan, centerOf, flyLogo, flyPlane, glowAt, pressPoint, springCurve, tick, tint, trackPresses } from "./celebrate.js";
@@ -626,7 +626,7 @@ function jobRowMarkup(entry) {
   const bulkSelected = state.selectedKeys.has(job.dedupe_key);
   const tier = fanTier(rankingScore(job));
   const people = job.connections_count ? countLabel(job.connections_count, "connection") : "";
-  const location = job.location ? `<span class="row-dot" aria-hidden="true">·</span><span class="row-location">${escapeHtml(job.location)}</span>` : "";
+  const location = job.location ? `<span class="row-dot" aria-hidden="true">·</span><span class="row-location">${escapeHtml(placeLabel(job.location))}</span>` : "";
   const site = job.nonpublic_site ? `<span class="row-signal is-soon" title="Check the apply site">${icons.alert}<span class="visually-hidden">Check the apply site</span></span>` : "";
   const contacts = people ? `<span class="row-signal" title="${escapeHtml(people)}">${icons.users}<span aria-hidden="true">${new Intl.NumberFormat().format(job.connections_count)}</span><span class="visually-hidden">${escapeHtml(people)}</span></span>` : "";
   const seen = Date.parse(job.first_seen || "");
@@ -801,13 +801,14 @@ function queuePayMarkup(job) {
   if (value === "Checking…") return "";
   const dot = '<span class="row-dot" aria-hidden="true">·</span>';
   if (job.pay) return `${dot}<span>${escapeHtml(job.pay)}</span>`;
-  return `${dot}<span class="pay-unstated">${value === "Unavailable" ? "Pay unknown" : "Pay not stated"}</span>`;
+  if (value === "Unavailable") return "";
+  return `${dot}<span class="pay-unstated">Pay not stated</span>`;
 }
 
 function payFact(job) {
   const value = queuePayValue(job);
-  if (value === "Checking…") return null;
-  return ["banknote", "Pay", value === "Unavailable" ? "Unknown" : value];
+  if (value === "Checking…" || value === "Unavailable") return null;
+  return ["banknote", "Pay", value];
 }
 
 function deadlineLabel(value) {
@@ -859,7 +860,9 @@ function descriptionMarkup(job, { compact = false, briefed = false, open = null 
 function overviewMarkup(job) {
   if (!state.aiOverviewEnabled) return "";
   const entry = state.overviews.get(job.dedupe_key);
-  if (!entry) return `<section class="detail-section ai-overview overview-resolved"><div class="overview-heading"><h2>AI overview</h2><span>Selected from the posting</span></div><button class="tonal-button interactive" type="button" data-generate-overview>Generate overview</button></section>`;
+  const unreadable = state.descriptions.get(job.dedupe_key)?.error;
+  if (!entry && unreadable) return "";
+  if (!entry) return `<section class="detail-section ai-overview overview-resolved"><div class="overview-heading"><h2>AI overview</h2></div><button class="tonal-button interactive" type="button" data-generate-overview>Generate overview</button></section>`;
   if (entry.checking) return `<section class="detail-section ai-overview overview-checking" aria-label="Checking for a saved AI overview"><div class="overview-heading"><h2>AI overview</h2><span>Checking saved overview</span></div><div class="overview-placeholder${entry.showSkeleton ? " skeleton" : ""}" aria-hidden="true"></div></section>`;
   const shown = entry.regenerating && entry.items?.length;
   if (!shown && (entry.loading || entry.status === "queued" || entry.status === "running")) return `<section class="detail-section ai-overview overview-checking" data-overview-section tabindex="-1" aria-live="polite"><div class="overview-heading"><h2>AI overview</h2><span>${entry.status === "queued" ? "Queued for the next run" : "Reading the posting"}</span></div><div class="overview-placeholder skeleton" aria-hidden="true"></div></section>`;
@@ -1029,6 +1032,7 @@ function detailMarkup(job) {
     job.connections_count ? ["users", "Connections", new Intl.NumberFormat().format(job.connections_count)] : null,
   ].filter(Boolean);
   const ledger = scoreLedger(job);
+  const seenOnce = formatAbsolute(job.first_seen) === formatAbsolute(job.last_seen);
   const termInLedger = ledger.lines.some((line) => line.key === "wanted_term" || line.key === "stale_term");
   const glance = atGlanceMarkup(job, 3);
   const overview = state.overviews.get(job.dedupe_key);
@@ -1040,7 +1044,7 @@ function detailMarkup(job) {
     <header class="dossier-head">
       <button class="detail-back icon-button interactive" type="button" data-back-to-list aria-label="Back to inbox" title="Back to inbox">${icons.back}</button>
       ${companyLogoMarkup(job.company, "detail-company-logo")}
-      <div class="dossier-heading"><h1 id="job-title" tabindex="-1">${escapeHtml(job.title)}</h1><p class="dossier-byline"><a class="company-name" href="/companies/${encodeURIComponent(job.company || "")}" data-route${tintAttributes(job.company)}>${escapeHtml(job.company)}</a>${job.location ? `<span class="row-dot" aria-hidden="true">·</span><span>${escapeHtml(job.location)}</span>` : ""}</p>${facts.length ? `<ul class="dossier-facts">${facts.map(([icon, label, value]) => `<li title="${label}">${icons[icon]}<span class="visually-hidden">${label}: </span>${escapeHtml(value)}</li>`).join("")}</ul>` : ""}</div>
+      <div class="dossier-heading"><h1 id="job-title" tabindex="-1">${escapeHtml(job.title)}</h1><p class="dossier-byline"><a class="company-name" href="/companies/${encodeURIComponent(job.company || "")}" data-route${tintAttributes(job.company)}>${escapeHtml(job.company)}</a>${job.location ? `<span class="row-dot" aria-hidden="true">·</span><span>${escapeHtml(placeLabel(job.location))}</span>` : ""}</p>${facts.length ? `<ul class="dossier-facts">${facts.map(([icon, label, value]) => `<li title="${label}">${icons[icon]}<span class="visually-hidden">${label}: </span>${escapeHtml(value)}</li>`).join("")}</ul>` : ""}</div>
       ${daysLeftMarkup(deadline)}
     </header>
     <div class="detail-actions" aria-label="Job actions">${dossierActions(job)}</div>
@@ -1049,14 +1053,14 @@ function detailMarkup(job) {
       ${ruleNotice}
       ${siteWarning}
       ${repostWarning}
-      ${brief || scores ? `<div class="dossier-brief${scores ? "" : " no-ledger"}"><div class="brief-main">${brief}</div>${scores}</div>` : ""}
+      ${brief || scores ? `<div class="dossier-brief${scores ? "" : " no-ledger"}${brief ? "" : " no-brief"}">${brief ? `<div class="brief-main">${brief}</div>` : ""}${scores}</div>` : ""}
       ${skillMatchMarkup(job)}
       ${descriptionMarkup(job, { briefed })}
       ${peopleMarkup(job)}
       ${recentCompanyWarning || otherRoles.length ? `<section class="detail-section also-at" aria-labelledby="company-history-heading"><h2 id="company-history-heading">Also at ${escapeHtml(job.company)}</h2>${recentCompanyWarning}${otherRoles.length ? `<ul class="company-roles">${otherRoles.map((other) => `<li><button class="company-role interactive" type="button" data-job-key="${escapeHtml(other.dedupe_key)}"><span>${escapeHtml(other.title)}</span><span class="leader" aria-hidden="true"></span><span>${escapeHtml(statusLabel(other.status || "new"))}</span></button></li>`).join("")}</ul>` : ""}</section>` : ""}
       <section class="detail-section notes-pad" aria-labelledby="notes-heading"><h2 id="notes-heading">Notes</h2><textarea id="job-notes" rows="5" aria-labelledby="notes-heading" placeholder="Add context for your next step">${escapeHtml(job.notes || "")}</textarea><small id="notes-state" aria-live="polite"></small></section>
-      <section class="detail-section activity" aria-labelledby="activity-heading"><h2 id="activity-heading" tabindex="-1">Activity</h2><div class="status-line"><span class="status-dot" data-status="${escapeHtml(job.status || "new")}" aria-hidden="true"></span><strong>${escapeHtml(visibleStatus)}</strong>${dayCountMarkup(job.status, job.applied_at)}${job.application_updated_at ? `<time datetime="${escapeHtml(job.application_updated_at)}" title="${escapeHtml(formatAbsolute(job.application_updated_at))}">${escapeHtml(formatDate(job.application_updated_at))}</time>` : ""}${statusSelectMarkup(job, "data-job-status-select")}</div>${activityDetails}${interviewDetails}${job.resume_name ? `<p class="resume-sent"><span>Resume sent</span><strong>${escapeHtml(job.resume_name)}</strong></p>` : ""}</section>
-      <section class="detail-section fine-print" aria-labelledby="posting-details-heading"><h2 id="posting-details-heading">Fine print</h2><dl class="detail-facts">${factItem("First seen", formatAbsolute(job.first_seen))}${factItem("Last seen", formatAbsolute(job.last_seen))}${termInLedger ? "" : factItem("Term", job.terms)}${factItem("Tags", (job.manual_tags || []).join(", "))}${factItem("Rule tags", (job.rule_tags || []).join(", "))}</dl><div class="posting-detail-actions">${original}<button class="text-button interactive" type="button" data-edit-posting ${pending ? 'aria-disabled="true"' : ""}>${icons.pencil}Edit posting</button><button class="text-button interactive" type="button" data-add-tag>${icons.tag}Add tag</button></div></section>
+      <section class="detail-section activity" aria-labelledby="activity-heading"><h2 id="activity-heading" tabindex="-1">Activity</h2><div class="status-line">${visibleStatus === statusLabel(job.status || "new") ? "" : `<span class="status-dot" data-status="${escapeHtml(job.status || "new")}" aria-hidden="true"></span><strong>${escapeHtml(visibleStatus)}</strong>`}${dayCountMarkup(job.status, job.applied_at)}${job.application_updated_at ? `<time datetime="${escapeHtml(job.application_updated_at)}" title="${escapeHtml(formatAbsolute(job.application_updated_at))}">${escapeHtml(formatDate(job.application_updated_at))}</time>` : ""}${statusSelectMarkup(job, "data-job-status-select")}</div>${activityDetails}${interviewDetails}${job.resume_name ? `<p class="resume-sent"><span>Resume sent</span><strong>${escapeHtml(job.resume_name)}</strong></p>` : ""}</section>
+      <section class="detail-section fine-print" aria-labelledby="posting-details-heading"><h2 id="posting-details-heading">Fine print</h2><dl class="detail-facts">${factItem(seenOnce ? "Seen" : "First seen", formatAbsolute(job.first_seen))}${seenOnce ? "" : factItem("Last seen", formatAbsolute(job.last_seen))}${termInLedger ? "" : factItem("Term", job.terms)}${factItem("Tags", (job.manual_tags || []).join(", "))}${factItem("Rule tags", (job.rule_tags || []).join(", "))}</dl><div class="posting-detail-actions">${original}<button class="text-button interactive" type="button" data-edit-posting ${pending ? 'aria-disabled="true"' : ""}>${icons.pencil}Edit posting</button><button class="text-button interactive" type="button" data-add-tag>${icons.tag}Add tag</button></div></section>
     </div>
   </article>`;
 }
@@ -1750,7 +1754,7 @@ function postingCheckMarkup(job) {
 
 function queueMetaMarkup(job) {
   const dot = '<span class="row-dot" aria-hidden="true">·</span>';
-  return `<p class="queue-meta"><span class="company-name"${tintAttributes(job.company)}>${escapeHtml(job.company)}</span>${job.location ? `${dot}<span>${escapeHtml(job.location)}</span>` : ""}<span class="queue-pay">${queuePayMarkup(job)}</span></p>`;
+  return `<p class="queue-meta"><span class="company-name"${tintAttributes(job.company)}>${escapeHtml(job.company)}</span>${job.location ? `${dot}<span>${escapeHtml(placeLabel(job.location))}</span>` : ""}<span class="queue-pay">${queuePayMarkup(job)}</span></p>`;
 }
 
 function rowActionMarkup(attr, key, icon, label, title) {
@@ -2995,7 +2999,7 @@ function companyRoleMarkup(job) {
   const age = Number.isFinite(seen) ? `<time class="row-age" datetime="${escapeHtml(job.first_seen)}" title="${escapeHtml(formatAbsolute(job.first_seen))}">${escapeHtml(agoShort(seen))}</time>` : "";
   const gone = job.closed ? "Closed" : job.status === "archived" ? "Dismissed" : "";
   const end = gone ? `<span class="role-gone">${gone}</span>` : `${["queued", "saved"].includes(job.status) ? standingPillMarkup(job) : ""}${fanMarkup(tier)}<span class="visually-hidden">${TIER_LABELS[tier]}</span>${age}`;
-  return `<li class="company-job${gone ? " is-gone" : ""}" data-company-job="${escapeHtml(job.dedupe_key)}"><span class="company-job-copy">${roleLinkMarkup(job.dedupe_key, job.title)}<span class="company-job-place">${escapeHtml(job.location || "Location not listed")}</span></span><span class="company-job-end">${end}</span>${moreButtonMarkup(job.title)}</li>`;
+  return `<li class="company-job${gone ? " is-gone" : ""}" data-company-job="${escapeHtml(job.dedupe_key)}"><span class="company-job-copy">${roleLinkMarkup(job.dedupe_key, job.title)}<span class="company-job-place">${escapeHtml(placeLabel(job.location) || "Location not listed")}</span></span><span class="company-job-end">${end}</span>${moreButtonMarkup(job.title)}</li>`;
 }
 
 const TIMELINE_LIMIT = 6;
@@ -4893,7 +4897,7 @@ function applySessionMarkup(job) {
   const key = job.dedupe_key;
   const recorded = recordedAs(session, key);
   const deadline = job.deadline || state.descriptions.get(key)?.value?.deadline || "";
-  const places = String(job.location || "").split(";").map((place) => place.trim()).filter(Boolean);
+  const places = placeLabel(job.location).split(";").map((place) => place.trim()).filter(Boolean);
   const where = places.length ? `<span class="row-dot" aria-hidden="true">·</span><span${places.length > 1 ? ` title="${escapeHtml(places.join("; "))}"` : ""}>${escapeHtml(places[0])}${places.length > 1 ? ` +${places.length - 1}` : ""}</span>` : "";
   const siteWarning = job.nonpublic_site ? `<p class="company-warning">${icons.alert}<span>${job.public_apply_url ? "Apply opens the verified public posting." : "No public apply link verified. Find this role on the employer’s public careers site."}</span></p>` : "";
   const uncertain = job.liveness_status === "unknown" ? `<p class="company-warning">${icons.alert}<span>Couldn’t confirm this posting is open: ${escapeHtml(job.liveness_evidence || "the provider did not respond")}. Check before submitting.</span></p>` : "";

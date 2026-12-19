@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applicationsOf, byStanding, companyFilter, companySort, companyTimeline, filterCompanies, isApplication, lastActivity, linkHref, linkLabel, mainLocation, mergeCopy, mergeTargets, openRoles, pastRoles, sortCompanies, standingJob } from "../src/jobscout/static/company-edit.js";
+import { applicationsOf, byStanding, companyFilter, companySort, companyTimeline, filterCompanies, isApplication, lastActivity, linkHref, linkLabel, mainLocation, mergeCopy, placeLabel, mergeTargets, openRoles, pastRoles, sortCompanies, standingJob } from "../src/jobscout/static/company-edit.js";
 
 const company = (name, extra = {}) => ({
   key: name.toLowerCase(), name, applications: [], postings: [], contacts_count: 0,
@@ -215,4 +215,15 @@ test("applications come from the postings' live statuses", () => {
   assert.deepEqual(applicationsOf(acme).map((item) => item.dedupe_key), ["c", "b"]);
   assert.equal(isApplication(job("x", "rejected")), true);
   assert.equal(isApplication(job("x", "queued")), false);
+});
+
+test("place labels drop the US tail, flip workday order and fix lowercase cities", () => {
+  assert.equal(placeLabel("New Bremen, Ohio, United States"), "New Bremen, Ohio");
+  assert.equal(placeLabel("US, CA, Santa Clara, United States of America"), "Santa Clara, CA");
+  assert.equal(placeLabel("annapolis, Maryland, United States"), "Annapolis, Maryland");
+  assert.equal(placeLabel("Lenexa, Kansas, United States; Houston, Texas, United States"), "Lenexa, Kansas; Houston, Texas");
+  assert.equal(placeLabel("Toronto, Ontario, Canada"), "Toronto, Ontario, Canada");
+  assert.equal(placeLabel("Remote in USA"), "Remote in USA");
+  assert.equal(placeLabel("Austin, TX; austin, TX"), "Austin, TX");
+  assert.equal(placeLabel(""), "");
 });
