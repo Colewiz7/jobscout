@@ -1,0 +1,92 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: jobseer
+spec:
+  selector:
+    app.kubernetes.io/name: jobseer
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jobseer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: jobseer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: jobseer
+    spec:
+      serviceAccountName: jobseer-dashboard
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      # every rollout brings the schema up first
+      initContainers:
+        - name: migrate
+          image: ghcr.io/colewiz7/jobseer
+          args: [migrate]
+          envFrom:
+            - secretRef:
+                name: jobseer
+          env:
+            - name: DATABASE_URL
+              value: postgresql://jobseer:$(POSTGRES_PASSWORD)@jobseer-db:5432/jobseer
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: dashboard
+          image: ghcr.io/colewiz7/jobseer
+          args: [dashboard]
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - secretRef:
+                name: jobseer
+          env:
+            - name: DATABASE_URL
+              value: postgresql://jobseer:$(POSTGRES_PASSWORD)@jobseer-db:5432/jobseer
+            - name: JOBSCOUT_SCOUT_TRIGGER_ENABLED
+              value: "true"
+            - name: JOBSCOUT_SCOUT_CRONJOB
+              value: jobseer-scout
+          securityContext: *locked
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 256Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}

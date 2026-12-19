@@ -1,0 +1,19 @@
+# JobSeer on Kubernetes: cp jobseer.env.example jobseer.env, fill it in, kubectl apply -k deploy/k8s
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: jobseer
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - rbac.yaml
+  - dashboard.yaml
+  - scout.yaml
+secretGenerator:
+  - name: jobseer
+    envs: [jobseer.env]
+images:
+  - name: ghcr.io/colewiz7/jobseer
+    newTag: latest
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: jobseer
