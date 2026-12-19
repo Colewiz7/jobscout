@@ -1,0 +1,31 @@
+# lets scan now copy the scout cronjob into a job
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: jobseer-dashboard
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: jobseer-scan-trigger
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get, list]
+  - apiGroups: [batch]
+    resources: [cronjobs]
+    resourceNames: [jobseer-scout]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: jobseer-scan-trigger
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: jobseer-scan-trigger
+subjects:
+  - kind: ServiceAccount
+    name: jobseer-dashboard
+    namespace: jobseer
