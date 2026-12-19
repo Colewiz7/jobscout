@@ -497,7 +497,7 @@ def _annotate_rules(jobs: list[dict], rules: list[dict]) -> list[dict]:
         job["rule_tags"] = tags
         job["manual_tags"] = manual
         job["tags"] = tags + [tag for tag in manual if tag.casefold() not in {item.casefold() for item in tags}]
-        job["rule_boost"] = min(boost, 100)
+        job["rule_boost"] = max(-100, min(boost, 100))
     return jobs
 
 

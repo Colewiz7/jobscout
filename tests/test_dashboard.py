@@ -1890,6 +1890,37 @@ def _rule(client, csrf, **fields):
     return response.json()["rule"]
 
 
+def test_bury_rules_sink_a_company_and_zero_is_refused(dashboard):
+    base, _ = dashboard
+    client, csrf = authenticated_client(base)
+    headers = {"X-CSRF-Token": csrf}
+    try:
+        bury = client.post(
+            "/api/v1/rules", headers=headers,
+            json={"name": "Bury Datadog", "kind": "boost_company", "pattern": "Datadog", "value": "-60"},
+        )
+        sunk = next(job for job in client.get("/api/v1/jobs").json()["jobs"] if job["company"] == "Datadog")
+        _rule(client, csrf, name="Bury Datadog more", kind="boost_company", pattern="Datadog", value="-60")
+        floored = next(job for job in client.get("/api/v1/jobs").json()["jobs"] if job["company"] == "Datadog")
+        zero = client.post(
+            "/api/v1/rules", headers=headers,
+            json={"name": "Nothing", "kind": "boost_company", "pattern": "Datadog", "value": "0"},
+        )
+        too_low = client.post(
+            "/api/v1/rules", headers=headers,
+            json={"name": "Too low", "kind": "boost_company", "pattern": "Datadog", "value": "-101"},
+        )
+    finally:
+        client.close()
+
+    assert bury.status_code == 201
+    assert bury.json()["rule"]["value"] == "-60"
+    assert sunk["rule_boost"] == -60
+    assert floored["rule_boost"] == -100
+    assert zero.status_code == 400
+    assert too_low.status_code == 400
+
+
 def test_rules_are_edited_deleted_restored_and_reordered(dashboard):
     base, _ = dashboard
     client, csrf = authenticated_client(base)

@@ -3569,12 +3569,13 @@ def normalize_rule(payload: dict) -> dict:
     if kind == "tag_title" and (not value or len(value) > 40):
         raise ValueError("tag rules need a tag of at most 40 characters")
     if kind == "boost_company":
+        # below zero buries the company
         try:
             amount = int(value)
         except ValueError as error:
-            raise ValueError("company boost must be a whole number from 1 to 100") from error
-        if not 1 <= amount <= 100:
-            raise ValueError("company boost must be a whole number from 1 to 100")
+            raise ValueError("company boost must be a whole number from -100 to 100, not 0") from error
+        if not 1 <= abs(amount) <= 100:
+            raise ValueError("company boost must be a whole number from -100 to 100, not 0")
         value = str(amount)
     if kind == "archive_title":
         value = ""
