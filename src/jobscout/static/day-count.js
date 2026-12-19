@@ -28,3 +28,32 @@ export function dayCountMarkup(status, appliedAt, now = new Date()) {
   if (days === null) return "";
   return `<span class="day-count" aria-hidden="true">Day ${new Intl.NumberFormat().format(days)}</span><span class="visually-hidden">${dayCountLabel(days)}</span>`;
 }
+
+// days until a posting closes, same local day math
+export function daysLeft(deadline, now = new Date()) {
+  if (!deadline) return null;
+  const end = localDay(deadline);
+  const today = localDay(now);
+  if (end === null || today === null) return null;
+  return Math.round((end - today) / 86400000);
+}
+
+export function deadlineDate(deadline, options = { month: "short", day: "numeric" }) {
+  const day = deadline ? localDay(deadline) : null;
+  if (day === null) return "";
+  return new Intl.DateTimeFormat(undefined, { ...options, timeZone: "UTC" }).format(new Date(day));
+}
+
+// big number readout, the date sits above it
+export function daysLeftMarkup(deadline, now = new Date()) {
+  const days = daysLeft(deadline, now);
+  if (days === null) return "";
+  const date = deadlineDate(deadline).toUpperCase();
+  const spoken = deadlineDate(deadline, { month: "long", day: "numeric" });
+  const top = `<span class="days-left-date" aria-hidden="true">${date}</span>`;
+  if (days < 0) return `<div class="days-left" data-state="closed">${top}<span class="days-left-word" aria-hidden="true">Closed</span><span class="visually-hidden">Closed ${spoken}</span></div>`;
+  if (days === 0) return `<div class="days-left" data-state="today">${top}<span class="days-left-word" aria-hidden="true">Today</span><span class="visually-hidden">Closes today</span></div>`;
+  const count = new Intl.NumberFormat().format(days);
+  const unit = days === 1 ? "day" : "days";
+  return `<div class="days-left" data-state="counting">${top}<span class="days-left-readout" aria-hidden="true"><span class="days-left-count">${count}</span><span class="days-left-unit">${unit}<br>left</span></span><span class="visually-hidden">${count} ${unit} left, closes ${spoken}</span></div>`;
+}

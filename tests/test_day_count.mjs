@@ -57,3 +57,20 @@ test("markup pairs the visible text with a spoken one", () => {
   assert.match(html, /aria-hidden="true">Day 12</);
   assert.match(html, /Applied 12 days ago/);
 });
+
+test("days left counts down to a local deadline", async () => {
+  const { daysLeft } = await import("../src/jobscout/static/day-count.js");
+  assert.equal(daysLeft("2026-11-15", noon(2026, 10, 6)), 9);
+  assert.equal(daysLeft("2026-11-06", new Date(2026, 10, 6, 23, 59)), 0);
+  assert.equal(daysLeft("2026-11-05", noon(2026, 10, 6)), -1);
+  assert.equal(daysLeft("", noon(2026, 10, 6)), null);
+});
+
+test("the readout says today, closed or a count", async () => {
+  const { daysLeftMarkup } = await import("../src/jobscout/static/day-count.js");
+  assert.match(daysLeftMarkup("2026-11-15", noon(2026, 10, 6)), /days-left-count">9</);
+  assert.match(daysLeftMarkup("2026-11-07", noon(2026, 10, 6)), /1 day left/);
+  assert.match(daysLeftMarkup("2026-11-06", noon(2026, 10, 6)), /data-state="today"/);
+  assert.match(daysLeftMarkup("2026-11-01", noon(2026, 10, 6)), /data-state="closed"/);
+  assert.equal(daysLeftMarkup(null), "");
+});

@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE = "jobseer-reads-v37";
+const CACHE = "jobseer-reads-v42";
 const SHELL = [
   "/static/index.html",
   "/static/app.css",
@@ -29,7 +29,12 @@ const SHELL = [
   "/static/day-count.js",
   "/static/initials-tone.js",
   "/static/scan-run.js",
-  "/static/fonts/rubik-latin.woff2",
+  "/static/settings.js",
+  "/static/notifications.js",
+  "/static/job-marks.js",
+  "/static/tracker-board.js",
+  "/static/celebrate.js",
+  "/static/fonts/ibm-plex-sans-latin.woff2",
   "/static/fonts/newsreader-latin.woff2",
   "/static/icons/jobseer-fan-192.png",
   "/static/icons/jobseer-fan-transparent-112.png",

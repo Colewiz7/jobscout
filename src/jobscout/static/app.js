@@ -3,8 +3,11 @@
 import { bindObjectMenus, toggleMenu } from "./action-menu.js";
 import { inboxCopyText } from "./copy-text.js";
 import { countLabel } from "./counts.js";
-import { dayCountMarkup } from "./day-count.js";
+import { dayCount, dayCountMarkup, daysLeft, daysLeftMarkup, deadlineDate } from "./day-count.js";
+import { LANE_LABELS, LANES, ageStep, agendaDays, dayLabel, daysBetween, hourRange, laneOf, lanesFor, layoutDay, readDisplay, snoozeTimes, stackByCompany, weekDays, weekGroups, weekStart } from "./tracker-board.js";
 import { initialsTone } from "./initials-tone.js";
+import { dominantTint, fanMarkup, fanTier, scoreLedger, signedPoints, TIER_LABELS } from "./job-marks.js";
+import { agoShort, buildNotifications } from "./notifications.js";
 import { findPostingHighlights, HIGHLIGHT_LABELS } from "./highlight-terms.js";
 import { ariaKeyshortcuts, formatShortcut, isTextEntry, matchShortcut } from "./shortcuts.js";
 import { Countdown, EditSessions, UndoStack, closedUndoIds, exitDelay, mergeSnackbar, snackbarDuration, textChange, withdrawSnackbar } from "./undo-stack.js";
@@ -16,16 +19,17 @@ import { bindDrag, flip, flipKeyed, placeNodes } from "./drag.js";
 import { boardUndoOrders, cancelAnnouncement, columnKeys, createLoadGate, createOrderSaver, liftAnnouncement, moveAnnouncement, moveKey, placeKey, positionedKeys, restoreOrder, sortedInsertIndex, trackerCompare } from "./drag-logic.js";
 import { adoptIds, applyOp, eligibilityWarning, fieldKey, itemId, limitReason, mergeDocuments, newId, opKeys, PROFILE_KINDS, referenceWarning, renameOverrides, restoredMessage, withOrder } from "./profile-edit.js";
 import { conflictMessage, createSaveQueue } from "./save-queue.js";
-import { changedFields, fromLocalInput, pickFields, splitInterviews, toLocalInput } from "./record-edit.js";
-import { COMPANY_FILTERS, companyFilter, filterCompanies, linkHref, linkLabel, mergeCopy, mergeTargets } from "./company-edit.js";
-import { cleanTag, hasTag, moveId, nextStepPayload, paneJob, removableTags, RULE_KINDS, ruleValueHelp, tagOptions, withManualTag } from "./inbox-edit.js";
+import { changedFields, fromLocalInput, pickFields, toLocalInput } from "./record-edit.js";
+import { COMPANY_FILTERS, COMPANY_SORTS, applicationsOf, companyFilter, companySort, companyTimeline, filterCompanies, isApplication, linkHref, linkLabel, mainLocation, mergeCopy, mergeTargets, openRoles, pastRoles, sortCompanies, standingJob } from "./company-edit.js";
+import { cleanTag, hasTag, moveId, nextStepPayload, paneJob, removableTags, ruleValueHelp, tagOptions, withManualTag } from "./inbox-edit.js";
+import { ACCENTS, ALERT_KINDS, START_ROUTES, THEMES, documentDetail, filterAlerts, identity, rankPoints, rankRules, readAccent, readAlerts, readStart, readTheme, rowOrder, ruleSentence, storyWords, wordCount, youFields } from "./settings.js";
+import { burstFan, centerOf, flyLogo, flyPlane, glowAt, pressPoint, springCurve, tick, tint, trackPresses } from "./celebrate.js";
 import { companyDismissTargets, companyLabel, eligibilityVerdict, fitActions, loadLatest, moveGroup, pruneKeys, rangeSelection, restoreSlots, selectAllVisible, splitEligible, stepKey, toggleKey, visibleSelection } from "./selection.js";
 
 const routeView = document.querySelector("#route-view");
 const commandDialog = document.querySelector("#command-dialog");
 const commandInput = document.querySelector("#command-input");
 const commandResults = document.querySelector("#command-results");
-const shortcutDialog = document.querySelector("#shortcut-dialog");
 const filterDialog = document.querySelector("#filter-dialog");
 const filterForm = document.querySelector("#filter-form");
 const sourceOptions = document.querySelector("#source-options");
@@ -37,6 +41,8 @@ const snackbarRegion = document.querySelector("#snackbar-region");
 const assertiveRegion = document.querySelector("#assertive-region");
 const reorderRegion = document.querySelector("#reorder-region");
 const quickFillTrigger = document.querySelector("#quick-fill-trigger");
+const searchField = document.querySelector(".search-field");
+const searchTrigger = document.querySelector(".search-trigger");
 const quickFillSheet = document.querySelector("#quick-fill-sheet");
 const captureDialog = document.querySelector("#capture-dialog");
 const confirmDialog = document.querySelector("#confirm-dialog");
@@ -45,10 +51,16 @@ const editForm = document.querySelector("#edit-form");
 const captureForm = document.querySelector("#capture-form");
 const captureError = document.querySelector("#capture-error");
 const offlineState = document.querySelector("#offline-state");
+const notificationsPanel = document.querySelector("#notifications");
+const bellTrigger = document.querySelector("#bell-trigger");
 
-const ROW_HEIGHT = 88;
+const ROW_HEIGHT = 76;
 const DIVIDER_HEIGHT = 32;
 const LAST_VISIT_KEY = "jobseer.inboxLastVisit";
+const ALERTS_KEY = "jobseer.alerts";
+const START_KEY = "jobseer.start";
+const AI_SUMMARIES_KEY = "jobseer.aiSummaries";
+const CELEBRATE_KEY = "jobseer.celebrate";
 const allowedStatuses = new Set(["all", "new", "saved", "queued", "applying", "applied", "interviewing", "offer", "rejected", "archived"]);
 const allowedSorts = new Set(["score", "newest", "company"]);
 const boardStatuses = ["applying", "applied", "interviewing", "offer", "rejected"];
@@ -68,27 +80,79 @@ const blankQuickFillFields = [
   ["availability", "Availability", "Availability"],
 ].map(([key, group, label, pinned], index) => ({ key, group, label, value: "", pinned: Boolean(pinned), sort_order: (index + 1) * 10 }));
 
+// lucide icons, isc license
 const icons = {
-  inbox: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 14h5l2 2h2l2-2h5"/></svg>',
-  queue: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h12M6 12h12M6 19h8"/></svg>',
-  tracker: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V9m7 10V4m7 15v-7"/></svg>',
-  companies: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V8l8-4v16m0-9h8v9M8 9h1m-1 4h1m-1 4h1m8-2h1"/></svg>',
-  profile: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 21a7 7 0 0 1 14 0"/></svg>',
-  shortcuts: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.8 9a2.4 2.4 0 0 1 4.7.7c0 2.3-2.5 2.3-2.5 4.3m0 3h.01"/></svg>',
-  search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m15.5 15.5 4 4"/></svg>',
-  filter: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10m-7 6h4"/></svg>',
-  close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>',
-  external: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5m0-5-9 9M19 14v5H5V5h5"/></svg>',
-  copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
-  check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>',
-  more: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5h.01M12 12h.01M12 18.5h.01" stroke-width="3"/></svg>',
+  inbox: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11"/></svg>',
+  queue: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg>',
+  tracker: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/></svg>',
+  companies: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 12h4"/><path d="M10 8h4"/><path d="M14 21v-3a2 2 0 0 0-4 0v3"/><path d="M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"/><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/></svg>',
+  profile: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
+  search: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>',
+  filter: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z"/></svg>',
+  sort: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/></svg>',
+  close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+  external: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>',
+  check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+  more: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>',
+  hourglass: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></svg>',
+  go: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>',
+  bookmark: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z"/></svg>',
+  archive: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>',
+  list: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h.01"/><path d="M3 12h.01"/><path d="M3 19h.01"/><path d="M8 5h13"/><path d="M8 12h13"/><path d="M8 19h13"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>',
+  users: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg>',
+  banknote: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/></svg>',
+  globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>',
+  target: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>',
+  graduationCap: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></svg>',
+  briefcase: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/></svg>',
+  alert: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>',
+  calendar: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M8 17h.01"/><path d="M12 17h.01"/><path d="M16 17h.01"/></svg>',
+  tag: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>',
+  sliders: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg>',
+  send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z"/><path d="M20.7 3.3 9.34 14.66"/></svg>',
+  undo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+  toTop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14"/><path d="m18 13-6-6-6 6"/><path d="M12 7v14"/></svg>',
+  toBottom: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/></svg>',
+  pencil: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 21h8"/><path d="m15 5 4 4"/><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/></svg>',
+  mapPin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>',
+  eyeOff: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>',
+  grip: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></svg>',
+  circleCheck: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>',
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>',
+  note: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"/></svg>',
+  back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>',
+  history: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>',
+  chevronDown: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+  chevronLeft: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
+  chevronRight: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>',
+  fileText: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>',
+  link: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+  alarm: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/><path d="M6.38 18.7 4 21"/><path d="M17.64 18.67 20 21"/></svg>',
+  star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg>',
+  mailX: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 13V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12c0 1.1.9 2 2 2h9"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/><path d="m17 17 4 4"/><path d="m21 17-4 4"/></svg>',
+  download: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>',
+  shieldCheck: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>',
+  listChecks: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>',
+  mail: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg>',
+  arrowUpRight: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>',
+  timer: '<svg viewBox="0 0 24 24" aria-hidden="true"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></svg>',
+  bell: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg>',
+  palette: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/></svg>',
+  upload: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>',
+  radar: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.07 4.93A10 10 0 0 0 6.99 3.34"/><path d="M4 6h.01"/><path d="M2.29 9.62A10 10 0 1 0 21.31 8.35"/><path d="M16.24 7.76A6 6 0 1 0 8.23 16.67"/><path d="M12 18h.01"/><path d="M17.99 11.66A6 6 0 0 1 15.77 16.67"/><circle cx="12" cy="12" r="2"/><path d="m13.41 10.59 5.66-5.66"/></svg>',
+  userPlus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/></svg>',
 };
 
 const pages = {
   queue: ["Queue", "Apply with a clear desk.", "Queued roles will be ordered for focused, one-at-a-time application sessions.", "Find roles", "/inbox"],
   tracker: ["Tracker", "Keep the next step visible.", "Applications, interviews, and outcomes will stay together here.", "Open inbox", "/inbox"],
   companies: ["Companies", "Remember every conversation.", "Company pages will collect roles, applications, contacts, notes, and account details.", "Open inbox", "/inbox"],
-  profile: ["Profile", "Write it once. Use it calmly.", "Your fields, documents, answer templates, rules, and notification settings will live here.", "Show shortcuts", "shortcuts"],
+  profile: ["Profile", "Write it once. Use it calmly.", "Your fields, documents, answer templates, rules, and notification settings will live here.", "Open inbox", "/inbox"],
 };
 
 const commands = [
@@ -98,10 +162,9 @@ const commands = [
   { id: "companies", label: "Go to Companies", detail: "Open company history", route: "/companies", shortcut: "G C" },
   { id: "profile", label: "Go to Profile", detail: "Manage reusable application data", route: "/profile", shortcut: "G P" },
   { id: "archived", label: "Go to Archived", detail: "Restore dismissed jobs", route: "/inbox?status=archived", icon: "inbox" },
-  { id: "saved-later", label: "Go to Saved for later", detail: "Jobs set aside from the queue", route: "/queue?show=saved", icon: "queue" },
+  { id: "saved-later", label: "Go to Later", detail: "Jobs set aside from the queue", route: "/queue?show=saved", icon: "queue" },
   { id: "add-job", label: "Add job", detail: "Add a posting by its link", action: "capture", icon: "inbox" },
   { id: "new-view", label: "New saved view", detail: "Save the current Inbox filters", action: "new-view", icon: "filter" },
-  { id: "shortcuts", label: "Show keyboard shortcuts", detail: "Review the power-user map", action: "shortcuts", shortcut: "?" },
 ];
 
 const state = {
@@ -115,7 +178,7 @@ const state = {
   aiOverviewEnabled: false, overviews: new Map(), overviewCacheAttempted: new Set(), overviewPollTimers: new Map(),
   eligibility: new Map(),
   quickFillEnabled: false, quickFillOpen: false, quickFillProfile: null,
-  quickFillError: "", quickFillQuery: "", quickFillItems: [], atsOrdering: {},
+  quickFillError: "", quickFillQuery: "", quickFillSearch: false, quickFillItems: [], atsOrdering: {},
   copiedByJob: new Map(), copiedKey: "", quickFillPopout: null,
   quickFillEdit: false, quickFillSaveState: "", quickFillSaveTimer: null,
   quickFillSetupSaving: false,
@@ -124,15 +187,19 @@ const state = {
   quickFillContextKey: "", quickFillContextPendingKey: "", quickFillContextLoadVersion: 0,
   quickFillSavedContext: null,
   sessionStarting: false, statusSaving: new Set(),
-  applySession: null, sessionTimer: null, sessionLoad: "",
+  applySession: null, sessionLoad: "",
   trackerData: null, trackerLoading: false, trackerError: "", trackerShowLoader: false,
-  trackerView: "table", trackerStatus: "all", trackerSort: "last_activity",
-  trackerQuery: "",
+  trackerView: "list", trackerStatus: "all", trackerSort: "last_activity",
+  trackerQuery: "", trackerSearchOpen: false, trackerDisplay: null, trackerWeeks: new Map(), trackerStacks: new Set(),
+  trackerWeek: null, calendarHidden: new Set(), calendarAllDayOpen: false, calendarDay: null,
   companiesData: null, companyLoadedName: null, companiesLoading: false,
-  companiesError: "", companiesShowLoader: false, companyNoteTimer: null, companyNoteDraft: null,
+  companiesError: "", companiesShowLoader: false, companyNoteTimer: null, companyNoteDraft: null, companyNoteLocal: null, companyNoteShown: null,
   companiesReload: false, companiesFocusPending: false, companyQuery: "", companyShow: "all",
+  companySort: "standing", companySearchOpen: false, companyTimelineAll: false, companyFolds: new Set(["past"]),
   rules: null, rulesLoading: false, rulesError: "", rulesOrderRevision: 0,
-  companyLogos: {}, companyIconKeys: new Set(), pastInterviewsOpen: false,
+  companyLogos: {}, companyIconKeys: new Set(),
+  people: new Map(), peopleEpoch: 0, scanEnabled: false,
+  profileEdit: false, profileHashPending: "", aiOverviewFeature: false,
 };
 
 let commandSelection = 0;
@@ -304,6 +371,12 @@ function sourceList(job) {
   return String(job.sources || "").split(",").map((item) => item.trim()).filter(Boolean);
 }
 
+const SOURCE_NAMES = {
+  greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", workday: "Workday", icims: "iCIMS", phenom: "Phenom",
+  amazon: "Amazon Jobs", careerconnect: "CareerConnect", manual: "Added by you", "simplify-s27": "Simplify", "simplify-off": "Simplify",
+};
+const sourceName = (source) => SOURCE_NAMES[source] || source;
+
 function applicationUrl(job) {
   return job.public_apply_url || (job.nonpublic_site ? "" : job.url || "");
 }
@@ -409,10 +482,15 @@ function buildEntries(jobs) {
   state.totalHeight = offset;
 }
 
+const STATUS_TABS = [["new", "New", "inbox"], ["saved", "Saved", "bookmark"], ["queued", "Queued", "queue"], ["archived", "Archived", "archive"], ["all", "All", "list"]];
+
 function visibleStatusTabs() {
   const counts = statusCounts();
-  const tabs = [["new", "New"], ["saved", "Saved"], ["queued", "Queued"], ["archived", "Archived"], ["all", "All"]];
-  return tabs.map(([value, label]) => `<button class="status-tab interactive" type="button" role="tab" data-status-tab="${value}" aria-selected="${state.status === value}" tabindex="${state.status === value ? "0" : "-1"}"><span>${label}</span><span class="count">${new Intl.NumberFormat().format(counts[value] || 0)}</span></button>`).join("");
+  return STATUS_TABS.filter(([value]) => value !== "queued" || state.status === "queued").map(([value, label, icon]) => {
+    const current = state.status === value;
+    const count = value === "all" ? "" : `<span class="count" data-count-for="${value}">${new Intl.NumberFormat().format(counts[value] || 0)}</span>`;
+    return `<button class="status-tab interactive" type="button" role="tab" data-status-tab="${value}" aria-selected="${current}" tabindex="${current ? "0" : "-1"}" title="${label}">${icons[icon]}<span class="visually-hidden">${label}</span>${count}</button>`;
+  }).join("");
 }
 
 function activeFilterChips() {
@@ -426,7 +504,7 @@ function activeFilterChips() {
 
 function savedViewsMarkup() {
   if (!state.savedViews.length) return "";
-  const chip = (view, index) => `<li class="saved-view-wrap" data-saved-view-id="${view.id}"><button class="saved-view-handle drag-handle interactive" type="button" data-drag-handle aria-label="Reorder ${escapeHtml(view.name)}" title="Reorder ${escapeHtml(view.name)}">${icons.queue}</button><button class="saved-view interactive" type="button" data-saved-view="${index}">${escapeHtml(view.name)}</button>${moreButtonMarkup(`${view.name} view`)}</li>`;
+  const chip = (view, index) => `<li class="saved-view-wrap" data-saved-view-id="${view.id}"><button class="saved-view-handle drag-handle interactive" type="button" data-drag-handle aria-label="Reorder ${escapeHtml(view.name)}" title="Reorder ${escapeHtml(view.name)}">${icons.grip}</button><button class="saved-view interactive" type="button" data-saved-view="${index}">${escapeHtml(view.name)}</button>${moreButtonMarkup(`${view.name} view`)}</li>`;
   return `<div class="saved-views"><span id="saved-views-label">Views</span><ul class="saved-view-list" aria-labelledby="saved-views-label">${state.savedViews.map(chip).join("")}</ul></div>`;
 }
 
@@ -439,14 +517,86 @@ const lightLogoTiles = new Set([
   "micron", "rtx", "the aerospace corporation", "vertiv",
 ]);
 
-function companyLogoMarkup(company, className = "job-logo") {
+const LOGO_TINTS_KEY = "jobseer.logoTints";
+const logoTints = (() => {
+  try {
+    const saved = Object.entries(JSON.parse(localStorage.getItem(LOGO_TINTS_KEY) || "{}"));
+    return new Map(saved.filter(([, tint]) => tint === "" || /^#[0-9a-f]{6}$/i.test(tint)));
+  } catch { return new Map(); }
+})();
+
+function tintAttributes(company) {
+  const key = normalizeCompany(company);
+  return ` data-tint-key="${escapeHtml(key)}"`;
+}
+
+function paintTint(node) {
+  const tint = logoTints.get(node.dataset.tintKey);
+  if (!tint) return;
+  node.style.setProperty("--logo", tint);
+  node.dataset.tinted = "";
+}
+
+// csp drops style attributes, so cached tints and fan timing go on through cssom as nodes land
+new MutationObserver((records) => {
+  for (const record of records) {
+    for (const node of record.addedNodes) {
+      if (node.nodeType !== 1) continue;
+      if (node.dataset?.tintKey !== undefined) paintTint(node);
+      for (const child of node.querySelectorAll("[data-tint-key]")) paintTint(child);
+      for (const fan of node.matches(".fan-mark.is-opening") ? [node] : node.querySelectorAll(".fan-mark.is-opening")) resumeFan(fan);
+    }
+  }
+}).observe(document.body, { childList: true, subtree: true });
+
+function sampleLogoTint(img, key = img.parentElement?.dataset.logoKey) {
+  if (!key || logoTints.has(key)) return;
+  let tint = "";
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 24;
+    canvas.height = 24;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    context.drawImage(img, 0, 0, 24, 24);
+    tint = dominantTint(context.getImageData(0, 0, 24, 24).data);
+  } catch { return; } // tainted canvas, try again next load
+  logoTints.set(key, tint);
+  try { localStorage.setItem(LOGO_TINTS_KEY, JSON.stringify(Object.fromEntries(logoTints))); } catch { /* storage is optional */ }
+  if (!tint) return;
+  for (const node of document.querySelectorAll(`[data-tint-key="${CSS.escape(key)}"]`)) paintTint(node);
+}
+
+function logoSource(company) {
   const key = normalizeCompany(company);
   const filename = state.companyLogos[key];
-  const source = filename ? `/static/company-logos/${encodeURIComponent(filename)}`
+  return filename ? `/static/company-logos/${encodeURIComponent(filename)}`
     : state.companyIconKeys.has(key) ? `/api/v1/company-icons/${encodeURIComponent(company)}` : "";
+}
+
+// the calendar shows no logos, so fetch their colours quietly
+function warmTints(companies) {
+  for (const company of new Set(companies)) {
+    const key = normalizeCompany(company);
+    const source = logoSource(company);
+    if (logoTints.has(key) || !source) continue;
+    const img = new Image();
+    img.decoding = "async";
+    img.addEventListener("load", () => { if (img.naturalWidth) sampleLogoTint(img, key); }, { once: true });
+    img.src = source;
+  }
+}
+
+// logos that already loaded once, so a repaint doesn't flash their initials
+const shownLogos = new Set();
+
+function companyLogoMarkup(company, className = "job-logo") {
+  const key = normalizeCompany(company);
+  const source = logoSource(company);
   const tile = lightLogoTiles.has(key) ? " data-logo-light" : "";
   const loading = className === "company-monogram" ? "lazy" : "eager";
-  return `<span class="${className}"${source ? tile : ""} data-tone="${initialsTone(key)}" aria-hidden="true"><span class="logo-initials">${escapeHtml(initials(company))}</span>${source ? `<img src="${source}" width="64" height="64" loading="${loading}" decoding="async" alt="">` : ""}</span>`;
+  const seen = Boolean(source) && shownLogos.has(source);
+  const shown = seen ? ` has-logo${tile ? " logo-needs-light" : ""}` : "";
+  return `<span class="${className}${shown}"${source ? tile : ""} data-tone="${initialsTone(key)}" data-logo-key="${escapeHtml(key)}" aria-hidden="true"><span class="logo-initials">${escapeHtml(initials(company))}</span>${source ? `<img src="${source}" width="64" height="64" loading="${loading}" decoding="${seen ? "sync" : "async"}" alt="">` : ""}</span>`;
 }
 
 function highlightMarkup(text, field) {
@@ -461,28 +611,34 @@ function highlightMarkup(text, field) {
   return html + escapeHtml(value.slice(at));
 }
 
+// soon reads as a weekday, later as a date
+function deadlineSignal(job) {
+  const days = daysLeft(job.deadline);
+  if (days === null || days < 0) return "";
+  const shown = days === 0 ? "Today" : days < 7 ? deadlineDate(job.deadline, { weekday: "short" }) : deadlineDate(job.deadline);
+  const spoken = days === 0 ? "Closes today" : `Closes ${deadlineDate(job.deadline, { weekday: "long", month: "long", day: "numeric" })}`;
+  return `<span class="row-signal${days < 7 ? " is-soon" : ""}" title="${escapeHtml(spoken)}">${icons.clock}<span aria-hidden="true">${escapeHtml(shown)}</span><span class="visually-hidden">${escapeHtml(spoken)}</span></span>`;
+}
+
 function jobRowMarkup(entry) {
   const job = entry.job;
-  const sources = sourceList(job);
   const selected = job.dedupe_key === state.selectedKey;
   const bulkSelected = state.selectedKeys.has(job.dedupe_key);
-  const fresh = isNewSinceVisit(job);
-  const chips = [];
-  if (isRemote(job)) chips.push("Remote");
-  if (job.archived_by_rule) chips.push("Archived by rule");
-  if (job.repost_count) chips.push("Reposted");
-  for (const tag of job.tags || []) chips.push(tag);
-  if (job.connections_count) chips.push(countLabel(job.connections_count, "connection"));
-  if (sources.length > 1) chips.push(`${sources.length} sources`);
-  if (job.nonpublic_site) chips.unshift("Check apply site");
-  const location = job.location ? `<span class="row-location">${escapeHtml(job.location)}</span>` : "";
+  const tier = fanTier(rankingScore(job));
+  const people = job.connections_count ? countLabel(job.connections_count, "connection") : "";
+  const location = job.location ? `<span class="row-dot" aria-hidden="true">·</span><span class="row-location">${escapeHtml(job.location)}</span>` : "";
+  const site = job.nonpublic_site ? `<span class="row-signal is-soon" title="Check the apply site">${icons.alert}<span class="visually-hidden">Check the apply site</span></span>` : "";
+  const contacts = people ? `<span class="row-signal" title="${escapeHtml(people)}">${icons.users}<span aria-hidden="true">${new Intl.NumberFormat().format(job.connections_count)}</span><span class="visually-hidden">${escapeHtml(people)}</span></span>` : "";
+  const seen = Date.parse(job.first_seen || "");
+  const age = Number.isFinite(seen) ? `<time class="row-age" datetime="${escapeHtml(job.first_seen)}" title="${escapeHtml(formatAbsolute(job.first_seen))}">${escapeHtml(agoShort(seen))}</time>` : "";
+  const ghost = job.ghost_job ? `<span class="row-warning" title="Repeated posting pattern">${icons.alert}<span class="visually-hidden">Repeated posting pattern</span></span>` : "";
   return `<button class="job-row interactive" type="button" role="option" data-offset="${entry.offset}" data-job-key="${escapeHtml(job.dedupe_key)}" data-job-index="${entry.jobIndex}" aria-selected="${bulkSelected}"${selected ? ' aria-current="true"' : ""} tabindex="${selected ? "0" : "-1"}">
     ${companyLogoMarkup(job.company)}
-    ${fresh ? '<span class="unread-dot" aria-label="Unread"></span>' : ""}
-    <span class="job-row-copy"><span class="job-row-title" title="${escapeHtml(job.title)}">${job.ghost_job ? '<span class="row-warning" aria-label="Repeated posting pattern" title="Repeated posting pattern">!</span>' : ""}${highlightMarkup(job.title, "title")}</span><span class="job-row-meta" title="${escapeHtml([job.company, job.location].filter(Boolean).join(", "))}"><span>${highlightMarkup(job.company, "company")}</span>${location}</span></span>
-    <span class="job-row-end">${chips.slice(0, 2).map((chip) => `<span class="row-chip">${escapeHtml(chip)}</span>`).join("")}${job.first_seen ? `<time datetime="${escapeHtml(job.first_seen)}" title="${escapeHtml(formatAbsolute(job.first_seen))}">${escapeHtml(formatDate(job.first_seen))}</time>` : ""}</span>
+    ${isNewSinceVisit(job) ? '<span class="unread-dot"><span class="visually-hidden">Unread</span></span>' : ""}
+    <span class="job-row-copy"><span class="job-row-title" title="${escapeHtml(job.title)}">${ghost}${highlightMarkup(job.title, "title")}</span><span class="job-row-meta"><span class="company-name"${tintAttributes(job.company)}>${highlightMarkup(job.company, "company")}</span>${location}</span></span>
+    <span class="job-row-end">${fanMarkup(tier)}<span class="visually-hidden">${TIER_LABELS[tier]}</span><span class="row-trail">${site}${deadlineSignal(job)}${contacts}${age}</span></span>
     <span class="row-more" data-menu-trigger aria-hidden="true">${icons.more}</span>
-    ${bulkSelected ? '<span class="selection-check" aria-hidden="true">✓</span>' : ""}
+    ${bulkSelected ? `<span class="selection-check" aria-hidden="true">${icons.check}</span>` : ""}
   </button>`;
 }
 
@@ -515,7 +671,62 @@ function renderVirtualRows() {
     if (item !== next) layer.insertBefore(item, next);
     next = item.nextElementSibling;
   }
+  placeRowSlab();
 }
+
+// scroll timelines keep the slab glued to the rows off the main thread
+const slabTimeline = typeof ScrollTimeline === "function";
+let slabKey = "";
+let slabOffset = 0;
+let slabStyle = "";
+let slabGlide = null;
+let slabTrack = null;
+let slabTrackKey = "";
+
+// the current row's fill, melded into the reading card
+function placeRowSlab() {
+  const page = document.querySelector(".inbox-page");
+  const slab = page?.querySelector(".row-slab");
+  if (!slab) return;
+  const viewport = page.querySelector("#job-viewport");
+  const pane = page.querySelector("#inbox-reading-pane")?.getBoundingClientRect();
+  const list = viewport?.getBoundingClientRect();
+  const entry = state.entries.find((item) => item.type === "job" && item.job.dedupe_key === state.selectedKey);
+  if (!entry || !list?.height || !pane?.width || pane.left < list.right) {
+    slab.dataset.meld = "false";
+    slabKey = "";
+    return;
+  }
+  const bar = slab.firstElementChild;
+  if (slabKey && slabKey !== state.selectedKey && slab.dataset.meld === "true" && document.documentElement.dataset.motion !== "reduce") {
+    const moving = slabGlide?.playState === "running" ? new DOMMatrixReadOnly(getComputedStyle(bar).transform).m42 : 0;
+    slabGlide?.cancel();
+    slabGlide = bar.animate([{ transform: `translateY(${slabOffset - entry.offset + moving}px)` }, { transform: "translateY(0)" }], { duration: 340, easing: "cubic-bezier(.23, 1, .32, 1)" });
+  }
+  const box = page.getBoundingClientRect();
+  const style = `left: ${list.left - box.left}px; top: ${list.top - box.top}px; width: ${pane.left - list.left + 2}px; height: ${viewport.clientHeight}px`;
+  if (style !== slabStyle || !slab.style.cssText) {
+    slab.style.cssText = style;
+    slabStyle = style;
+  }
+  const range = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+  bar.style.translate = `0 ${entry.offset - (slabTimeline ? 0 : viewport.scrollTop)}px`;
+  const track = `${entry.offset}:${range}`;
+  if (slabTimeline && range && track !== slabTrackKey) {
+    slabTrack?.cancel();
+    slabTrack = bar.animate([{ translate: `0 ${entry.offset}px` }, { translate: `0 ${entry.offset - range}px` }], { timeline: new ScrollTimeline({ source: viewport, axis: "block" }), fill: "both" });
+    slabTrackKey = track;
+  } else if (!range && slabTrack) {
+    slabTrack.cancel();
+    slabTrack = null;
+    slabTrackKey = "";
+  }
+  slab.dataset.meld = "true";
+  slabKey = state.selectedKey;
+  slabOffset = entry.offset;
+}
+
+const slabSizes = typeof ResizeObserver === "function" ? new ResizeObserver(() => placeRowSlab()) : null;
 
 function otherFiltersActive() {
   return Boolean(state.source || state.remote || state.tag || state.status !== "all");
@@ -584,6 +795,21 @@ function queuePayValue(job) {
   return "Checking…";
 }
 
+// the amount when stated; once the posting is read, say when it isn't
+function queuePayMarkup(job) {
+  const value = queuePayValue(job);
+  if (value === "Checking…") return "";
+  const dot = '<span class="row-dot" aria-hidden="true">·</span>';
+  if (job.pay) return `${dot}<span>${escapeHtml(job.pay)}</span>`;
+  return `${dot}<span class="pay-unstated">${value === "Unavailable" ? "Pay unknown" : "Pay not stated"}</span>`;
+}
+
+function payFact(job) {
+  const value = queuePayValue(job);
+  if (value === "Checking…") return null;
+  return ["banknote", "Pay", value === "Unavailable" ? "Unknown" : value];
+}
+
 function deadlineLabel(value) {
   if (!value) return "";
   const date = new Date(`${value}T23:59:59`);
@@ -606,7 +832,7 @@ function highlightPostingText(value, seen, used) {
   return html + escapeHtml(text.slice(previous));
 }
 
-function descriptionMarkup(job, { compact = false } = {}) {
+function descriptionMarkup(job, { compact = false, briefed = false, open = null } = {}) {
   const detail = state.descriptions.get(job.dedupe_key);
   if (!detail) return "";
   if (detail.loading && detail.showLoader) return '<section class="detail-section description-skeleton skeleton" aria-label="Loading posting description"></section>';
@@ -622,12 +848,12 @@ function descriptionMarkup(job, { compact = false } = {}) {
     const lines = String(section.text).split(/\n+/).map((line) => line.trim()).filter(Boolean);
     const content = lines.map((line) => `<p${line.includes(":") ? ' class="posting-colon-line"' : ""}>${highlightPostingText(line.replace(/^[-*•]\s*/, ""), seen, usedHighlights)}</p>`).join("");
     const title = section.title && section.title !== "Overview" ? section.title : labels[section.key] || "Details";
-    return `<details class="parsed-section" data-section-key="${escapeHtml(section.key)}" ${!compact && ["role", "responsibilities", "requirements"].includes(section.key) ? "open" : ""}><summary>${escapeHtml(title)}</summary><div>${content}</div></details>`;
+    return `<details class="parsed-section" data-section-key="${escapeHtml(section.key)}" ${(open || (!compact && !briefed ? ["role", "responsibilities", "requirements"] : [])).includes(section.key) ? "open" : ""}><summary>${escapeHtml(title)}</summary><div>${content}</div></details>`;
   }).join("");
   const legend = [...usedHighlights].map((kind) => `<span class="highlight-key-item highlight-key-item--${kind}">${escapeHtml(HIGHLIGHT_LABELS[kind])}</span>`).join("");
   const original = value.description_text ? `<details class="parsed-section original-posting"><summary>Original posting</summary><div class="original-text">${escapeHtml(value.description_text)}</div></details>` : "";
   const correct = compact ? "" : '<button class="text-button interactive" type="button" data-edit-posting="description">Correct description</button>';
-  return parsed || original ? `<section class="detail-section posting-sections" aria-labelledby="description-heading"><h2 id="description-heading">About the role</h2>${legend ? `<div class="highlight-key" aria-label="Highlight key">${legend}</div>` : ""}${parsed}${original}${correct}</section>` : "";
+  return parsed || original ? `<section class="detail-section posting-sections" aria-labelledby="description-heading"><div class="section-head"><h2 id="description-heading">Posting</h2>${legend ? `<div class="highlight-key" aria-label="Highlight key">${legend}</div>` : ""}</div>${parsed}${original}${correct}</section>` : "";
 }
 
 function overviewMarkup(job) {
@@ -657,7 +883,7 @@ function overviewMarkup(job) {
   return `<section class="detail-section ai-overview overview-resolved" data-overview-section tabindex="-1" aria-labelledby="ai-overview-heading"><div class="overview-heading"><h2 id="ai-overview-heading">${fallback ? "Posting overview" : "AI overview"}</h2>${shown ? '<span aria-live="polite">Regenerating. This one stays until the new one is ready.</span>' : `<span>${fallback ? "Model response incomplete; showing source-checked facts" : "Only facts stated in the posting"}</span><div class="overview-actions"><button class="text-button interactive" type="button" data-regenerate-overview>Regenerate</button><button class="text-button interactive" type="button" data-dismiss-overview>Dismiss</button></div>`}</div>${legend ? `<div class="highlight-key overview-highlight-key" aria-label="Highlight key">${legend}</div>` : ""}<dl class="overview-grid">${groups}</dl></section>`;
 }
 
-function atGlanceMarkup(job) {
+function atGlanceMarkup(job, limit = 5) {
   const overview = state.overviews.get(job.dedupe_key);
   if (state.aiOverviewEnabled && overview?.items?.length && !overview.dismissed) return "";
   const value = state.descriptions.get(job.dedupe_key)?.value || {};
@@ -676,7 +902,7 @@ function atGlanceMarkup(job) {
     if (bullets.length >= 5) break;
   }
   if (bullets.length < 2) return "";
-  return `<section class="detail-section at-glance" aria-labelledby="at-glance-heading"><h2 id="at-glance-heading">At a glance</h2><ul>${bullets.slice(0, 5).map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>`;
+  return `<section class="detail-section at-glance" aria-labelledby="at-glance-heading"><h2 id="at-glance-heading">At a glance</h2><ul>${bullets.slice(0, limit).map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>`;
 }
 
 function eligibilityMarkup(job) {
@@ -706,93 +932,208 @@ function jobHasActiveBlocker(job) {
   return state.eligibility.get(job?.dedupe_key)?.value?.verdict === "do_not_apply";
 }
 
+const SKILL_NAMES = {
+  ".net": ".NET", "node.js": "Node.js", typescript: "TypeScript", javascript: "JavaScript", golang: "Go", php: "PHP",
+  aws: "AWS", gcp: "GCP", sql: "SQL", postgresql: "PostgreSQL", mysql: "MySQL", mongodb: "MongoDB", github: "GitHub",
+  gitlab: "GitLab", "ci/cd": "CI/CD", rest: "REST", graphql: "GraphQL", api: "API",
+};
+const skillName = (skill) => SKILL_NAMES[skill] || String(skill).replace(/(^|\s)\S/g, (head) => head.toUpperCase());
+
 function skillMatchMarkup(job) {
   if (!state.quickFillEnabled) return "";
-  const result = state.eligibility.get(job.dedupe_key)?.value;
-  const requirements = result?.requirements || [];
-  if (!requirements.length) return "";
+  const requirements = state.eligibility.get(job.dedupe_key)?.value?.requirements || [];
   const matched = requirements.filter((item) => item.matched);
   const missing = requirements.filter((item) => item.required && !item.matched);
-  return `<section class="detail-section skill-match" aria-labelledby="skill-match-heading"><div class="section-heading"><div><h2 id="skill-match-heading">Skill match</h2><p>${escapeHtml(result.match_band)}</p></div></div>${matched.length ? `<div class="skill-chips" aria-label="Skills found in Profile">${matched.map((item) => `<span><span aria-hidden="true">✓</span>${escapeHtml(item.skill)}</span>`).join("")}</div>` : ""}${missing.length ? `<div class="missing-skills"><h3>Missing required skills</h3><ul>${missing.map((item) => `<li><strong>${escapeHtml(item.skill)}</strong><span>${escapeHtml(item.evidence)}</span></li>`).join("")}</ul></div>` : ""}<details class="requirement-evidence"><summary>Requirement evidence</summary><ul>${requirements.map((item) => `<li><span>${escapeHtml(item.skill)}</span><small>${escapeHtml(item.provenance)}</small></li>`).join("")}</ul></details></section>`;
+  if (!matched.length && !missing.length) return "";
+  const chip = (item, gap) => `<li class="skill-chip${gap ? " is-missing" : ""}" title="${escapeHtml(gap ? item.evidence || "Required" : item.provenance || "In your profile")}">${gap ? icons.alert : icons.check}${escapeHtml(skillName(item.skill))}${gap ? '<span class="visually-hidden">, missing</span>' : ""}</li>`;
+  return `<section class="detail-section skill-match" aria-labelledby="skill-match-heading"><h2 class="visually-hidden" id="skill-match-heading">Skills</h2><ul class="skill-chips">${matched.map((item) => chip(item, false)).join("")}${missing.map((item) => chip(item, true)).join("")}</ul></section>`;
+}
+
+const FAN_OPEN_MS = 530;
+let shownFan = { signature: "", at: 0 };
+
+// a fan opens when a new one shows up, not on every repaint
+function openingFan(tier, signature) {
+  const now = performance.now();
+  if (signature !== shownFan.signature) shownFan = { signature, at: now };
+  return fanMarkup(tier, now - shownFan.at < FAN_OPEN_MS ? "fan-mark is-opening" : "fan-mark");
+}
+
+// a repaint mid-open picks the fan up where the last one was
+function resumeFan(fan) {
+  fan.style.setProperty("--fan-at", `${Math.round(shownFan.at - performance.now())}ms`);
+}
+
+// why it ranks where it does, read like a receipt
+function ledgerMarkup(job) {
+  const { lines, total } = scoreLedger(job);
+  if (!lines.length) return "";
+  const tier = fanTier(total);
+  const number = new Intl.NumberFormat();
+  return `<aside class="score-ledger" aria-labelledby="ledger-heading"><h2 class="visually-hidden" id="ledger-heading">Score</h2><ul>${lines.map((line) => `<li>${icons[line.icon] || icons.sliders}<span>${escapeHtml(line.label)}</span><b${line.value < 0 ? ' class="is-penalty"' : ""}>${signedPoints(line.value)}</b></li>`).join("")}</ul><p class="ledger-total">${openingFan(tier, `ledger:${job.dedupe_key}`)}<span class="visually-hidden">${TIER_LABELS[tier]}, total </span><b>${number.format(total)}</b></p></aside>`;
+}
+
+const DECISION_LABELS = { saved: "Saved", queued: "Queued", archived: "Dismissed", new: "Restored" };
+const TRACKED_STATUSES = new Set(["applied", "interviewing", "offer", "rejected"]);
+
+function dossierActions(job) {
+  const key = escapeHtml(job.dedupe_key);
+  const pending = state.pending.has(job.dedupe_key);
+  const saving = pending || state.statusSaving.has(job.dedupe_key);
+  const blocked = jobHasActiveBlocker(job);
+  const url = applicationUrl(job);
+  const off = (flag) => (flag ? ' aria-disabled="true"' : "");
+  const iconButton = (attributes, icon, label, extra = "") => `<button class="icon-button interactive" type="button" ${attributes} aria-label="${label}" title="${label}"${extra}>${icon}</button>`;
+  const open = url ? iconButton("data-open-posting", icons.external, "Open posting") : "";
+  const focus = state.focus ? '<button class="text-button interactive" type="button" data-exit-focus>Show list</button>' : "";
+  if (job.status === "applying") {
+    return `<button class="filled-button interactive" type="button" data-mark-applied="${key}" ${saving ? "disabled" : ""}>${icons.send}Mark applied</button><button class="secondary-button interactive" type="button" data-move-to-queue="${key}" ${saving ? "disabled" : ""}>Back to queue</button><span class="action-spacer"></span>${open}${focus}`;
+  }
+  if (TRACKED_STATUSES.has(job.status)) {
+    return `<button class="secondary-button interactive" type="button" data-move-to-queue="${key}" ${saving ? "disabled" : ""}>Back to queue</button><span class="action-spacer"></span>${open}${focus}`;
+  }
+  const lead = job.status === "queued"
+    ? `<button class="filled-button interactive" type="button" data-apply-now${off(!url || pending || blocked)}>Apply</button><button class="secondary-button interactive" type="button" data-status-action="saved"${off(pending)}>Save for later</button>`
+    : `<button class="filled-button interactive" type="button" data-status-action="queued"${off(pending || blocked)}>Queue</button><button class="secondary-button interactive" type="button" data-apply-now${off(!url || pending || blocked)}>Apply</button>`;
+  const saved = job.status === "saved";
+  const save = job.status === "queued" ? "" : iconButton(`data-status-action="${saved ? "new" : "saved"}"`, icons.bookmark, "Save", ` aria-pressed="${saved}"${off(pending)}`);
+  const dismiss = job.status === "archived"
+    ? iconButton('data-status-action="new"', icons.undo, "Restore", off(pending))
+    : iconButton('data-status-action="archived"', icons.close, "Dismiss", off(pending));
+  return `${lead}<span class="action-spacer"></span>${save}${dismiss}${open}${focus}`;
 }
 
 function detailMarkup(job) {
   if (!job && !state.entries.some((entry) => entry.type === "job")) return ""; // the list already explains why
-  if (!job) return '<div class="reading-empty"><h2>Choose a role to read.</h2><p>The list stays in place while you review each posting.</p></div>';
+  if (!job) return `<div class="reading-empty">${openingFan(3, "reading-empty")}<h2>Choose a role to read.</h2></div>`;
   const sources = sourceList(job);
-  const sourceText = sources.length ? sources.join(", ") : "";
   const otherRoles = state.jobs.filter((candidate) => candidate.dedupe_key !== job.dedupe_key && candidate.company === job.company).slice(0, 5);
   const recentDate = formatDate(job.recent_company_application_at);
   const recentWhen = recentDate === "Today" ? "today" : recentDate === "Yesterday" ? "yesterday" : recentDate;
   const recentCompanyWarning = recentWhen
-    ? `<p class="company-warning"><span aria-hidden="true">!</span>You applied to another ${escapeHtml(job.company)} role ${escapeHtml(recentWhen)}.</p>` : "";
+    ? `<p class="company-warning">${icons.alert}<span>You applied to another ${escapeHtml(job.company)} role ${escapeHtml(recentWhen)}.</span></p>` : "";
   const pending = state.pending.has(job.dedupe_key);
-  const eligibilityBlocked = jobHasActiveBlocker(job);
   const description = state.descriptions.get(job.dedupe_key)?.value;
+  const deadline = job.deadline || description?.deadline || "";
   const visibleStatus = job.liveness_status === "closed" ? "Posting closed" : statusLabel(job.status || "new");
   const history = (state.trackerData?.history || []).filter((item) => item.dedupe_key === job.dedupe_key).slice(-6).reverse();
   const interviews = (state.trackerData?.interviews || []).filter((item) => item.dedupe_key === job.dedupe_key);
   const activityDetails = history.length ? `<div class="activity-timeline">${history.map((item) => `<div data-activity-id="${item.id}">${statusMarkup(item.to_status)}<span class="activity-end"><time datetime="${escapeHtml(item.changed_at)}">${escapeHtml(formatAbsolute(item.changed_at))}</time>${item.id ? `<button class="icon-button interactive activity-dismiss" type="button" data-dismiss-activity="${item.id}" aria-label="Dismiss ${escapeHtml(statusLabel(item.to_status))} from ${escapeHtml(formatAbsolute(item.changed_at))}" title="Dismiss from the timeline">${icons.close}</button>` : ""}</span></div>`).join("")}</div>` : "";
   const interviewDetails = interviews.length ? `<div class="activity-interviews">${interviews.map((item) => `<div><strong>${item.cancelled_at ? "Cancelled interview" : "Interview"}</strong><time datetime="${escapeHtml(item.starts_at)}">${escapeHtml(formatAbsolute(item.starts_at))}</time>${item.location ? `<span>${escapeHtml(item.location)}</span>` : ""}</div>`).join("")}</div>` : "";
-  const repostWarning = job.ghost_job ? `<p class="company-warning repost-warning"><span aria-hidden="true">!</span>This title has appeared ${new Intl.NumberFormat().format(job.repost_count)} times in 90 days: ${job.repost_dates.map((value) => escapeHtml(value)).join(", ")}. This is an observation, not a claim about the employer.</p>` : "";
+  const repostWarning = job.ghost_job ? `<p class="company-warning repost-warning">${icons.alert}<span>This title has appeared ${new Intl.NumberFormat().format(job.repost_count)} times in 90 days: ${job.repost_dates.map((value) => escapeHtml(value)).join(", ")}. An observation, not a claim about the employer.</span></p>` : "";
   const ruleNotice = job.archived_by_rule ? `<div class="rule-notice"><div><strong>Archived by rule</strong><p>${escapeHtml(job.archived_by_rule)}</p></div><button class="text-button interactive" type="button" data-undo-rule-action="${job.rule_action_id}">Undo</button></div>` : "";
-  const siteWarning = job.nonpublic_site ? `<p class="company-warning"><span aria-hidden="true">!</span>This link came from a non-public Workday site. ${job.public_apply_url ? "Apply opens the verified public RTX posting." : "No exact public posting was verified. Find it on the employer’s public careers site before applying."}</p>` : "";
-  const applyingActions = job.status === "applying"
-    ? `<button class="filled-button interactive" type="button" data-mark-applied="${escapeHtml(job.dedupe_key)}" ${pending || state.statusSaving.has(job.dedupe_key) ? "disabled" : ""}>Mark applied</button><button class="tonal-button interactive" type="button" data-move-to-queue="${escapeHtml(job.dedupe_key)}" ${pending || state.statusSaving.has(job.dedupe_key) ? "disabled" : ""}>Back to queue</button>`
-    : "";
-  const normalActions = job.status === "applying" ? applyingActions
-    : `<button class="filled-button interactive" type="button" ${job.status === "applied" ? `data-move-to-queue="${escapeHtml(job.dedupe_key)}"` : 'data-status-action="queued" aria-keyshortcuts="Q" title="Queue (Q)"'} ${pending || eligibilityBlocked || job.status === "queued" ? 'aria-disabled="true"' : ""}>${job.status === "queued" ? "Queued" : job.status === "applied" ? "Back to queue" : "Queue"}</button><button class="tonal-button interactive" type="button" data-status-action="saved" aria-keyshortcuts="S" title="Save (S)" ${pending || job.status === "saved" ? 'aria-disabled="true"' : ""}>${job.status === "saved" ? "Saved" : "Save"}</button><button class="outlined-button interactive" type="button" ${job.status === "applied" ? 'data-open-posting' : 'data-apply-now aria-keyshortcuts="A" title="Apply now (A)"'} ${!applicationUrl(job) || pending || eligibilityBlocked ? 'aria-disabled="true"' : ""}>${job.status === "applied" ? "Open posting" : "Apply now"}</button>`;
+  const siteWarning = job.nonpublic_site ? `<p class="company-warning">${icons.alert}<span>This link came from a non-public Workday site. ${job.public_apply_url ? "Apply opens the verified public RTX posting." : "No exact public posting was verified. Find it on the employer’s public careers site before applying."}</span></p>` : "";
+  const facts = [
+    payFact(job),
+    sources.length ? ["globe", sources.length > 1 ? "Sources" : "Source", [...new Set(sources.map(sourceName))].join(", ")] : null,
+    job.connections_count ? ["users", "Connections", new Intl.NumberFormat().format(job.connections_count)] : null,
+  ].filter(Boolean);
+  const ledger = scoreLedger(job);
+  const termInLedger = ledger.lines.some((line) => line.key === "wanted_term" || line.key === "stale_term");
+  const glance = atGlanceMarkup(job, 3);
+  const overview = state.overviews.get(job.dedupe_key);
+  const briefed = Boolean(glance || (state.aiOverviewEnabled && overview?.items?.length && !overview.dismissed));
+  const brief = `${overviewMarkup(job)}${glance}`;
+  const scores = ledgerMarkup(job);
+  const original = job.url && job.url !== applicationUrl(job) ? `<a class="original-link" href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">Original posting ${icons.external}</a>` : "";
   return `<article class="job-detail" aria-labelledby="job-title">
-    <header class="job-detail-header"><button class="detail-back text-button interactive" type="button" data-back-to-list>← Inbox</button><div class="detail-identity">${companyLogoMarkup(job.company, "detail-company-logo")}<div class="detail-heading"><h1 id="job-title" tabindex="-1">${escapeHtml(job.title)}</h1><a href="/companies/${encodeURIComponent(job.company || "")}" data-route>${escapeHtml(job.company)}</a>${job.location ? `<p class="detail-location">${escapeHtml(job.location)}</p>` : ""}</div></div>
-      <dl class="fact-strip">${factItem("Posted", formatDate(job.first_seen))}${factItem("Pay", job.pay)}${factItem("Source", sourceText)}${factItem("Term", job.terms)}${factItem("Deadline", deadlineLabel(description?.deadline))}</dl>
-      <div class="detail-actions" aria-label="Job actions">${normalActions}${state.focus ? '<button class="text-button interactive" type="button" data-exit-focus>Show list</button>' : ""}</div>
+    <header class="dossier-head">
+      <button class="detail-back icon-button interactive" type="button" data-back-to-list aria-label="Back to inbox" title="Back to inbox">${icons.back}</button>
+      ${companyLogoMarkup(job.company, "detail-company-logo")}
+      <div class="dossier-heading"><h1 id="job-title" tabindex="-1">${escapeHtml(job.title)}</h1><p class="dossier-byline"><a class="company-name" href="/companies/${encodeURIComponent(job.company || "")}" data-route${tintAttributes(job.company)}>${escapeHtml(job.company)}</a>${job.location ? `<span class="row-dot" aria-hidden="true">·</span><span>${escapeHtml(job.location)}</span>` : ""}</p>${facts.length ? `<ul class="dossier-facts">${facts.map(([icon, label, value]) => `<li title="${label}">${icons[icon]}<span class="visually-hidden">${label}: </span>${escapeHtml(value)}</li>`).join("")}</ul>` : ""}</div>
+      ${daysLeftMarkup(deadline)}
     </header>
+    <div class="detail-actions" aria-label="Job actions">${dossierActions(job)}</div>
     <div class="job-detail-body">
       ${eligibilityMarkup(job)}
       ${ruleNotice}
       ${siteWarning}
       ${repostWarning}
-      ${overviewMarkup(job)}
-      ${atGlanceMarkup(job)}
+      ${brief || scores ? `<div class="dossier-brief${scores ? "" : " no-ledger"}"><div class="brief-main">${brief}</div>${scores}</div>` : ""}
       ${skillMatchMarkup(job)}
-      ${descriptionMarkup(job)}
-      <section class="detail-section" aria-labelledby="posting-details-heading"><h2 id="posting-details-heading">Posting details</h2><dl class="detail-facts">${factItem("Status", visibleStatus)}${factItem("First seen", formatAbsolute(job.first_seen))}${factItem("Last seen", formatAbsolute(job.last_seen))}${factItem("Sources", sourceText)}${factItem("Tags", (job.manual_tags || []).join(", "))}${factItem("Rule tags", (job.rule_tags || []).join(", "))}${factItem("Ranking boost", job.rule_boost ? `+${job.rule_boost} from rules` : "")}${factItem("Connections", job.connections_count ? `${new Intl.NumberFormat().format(job.connections_count)} at company` : "")}</dl><div class="posting-detail-actions">${job.url ? `<a class="original-link" href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">Open original posting ${icons.external}</a>` : ""}<button class="text-button interactive" type="button" data-edit-posting ${pending ? 'aria-disabled="true"' : ""}>Edit posting</button><button class="text-button interactive" type="button" data-add-tag>Add tag</button></div></section>
-      <section class="detail-section" aria-labelledby="activity-heading"><h2 id="activity-heading" tabindex="-1">Activity</h2><div class="status-line"><span aria-hidden="true"></span><strong>${escapeHtml(visibleStatus)}</strong>${dayCountMarkup(job.status, job.applied_at)}${job.application_updated_at ? `<time datetime="${escapeHtml(job.application_updated_at)}" title="${escapeHtml(formatAbsolute(job.application_updated_at))}">${escapeHtml(formatDate(job.application_updated_at))}</time>` : ""}</div><div class="activity-status-control"><span>Correct status</span>${statusSelectMarkup(job, "data-job-status-select")}</div>${activityDetails}${interviewDetails}${job.resume_name ? `<p class="resume-sent"><span>Resume sent</span><strong>${escapeHtml(job.resume_name)}</strong></p>` : ""}<label class="notes-field" for="job-notes"><span>Notes</span><textarea id="job-notes" rows="5" placeholder="Add context for your next step">${escapeHtml(job.notes || "")}</textarea><small id="notes-state">Saved automatically</small></label></section>
-      ${recentCompanyWarning || otherRoles.length ? `<section class="detail-section" aria-labelledby="company-history-heading"><h2 id="company-history-heading">Company history</h2>${recentCompanyWarning}<div class="company-roles">${otherRoles.map((other) => `<button class="company-role interactive" type="button" data-job-key="${escapeHtml(other.dedupe_key)}"><span>${escapeHtml(other.title)}</span><span>${escapeHtml(statusLabel(other.status || "new"))}</span></button>`).join("")}</div></section>` : ""}
+      ${descriptionMarkup(job, { briefed })}
+      ${peopleMarkup(job)}
+      ${recentCompanyWarning || otherRoles.length ? `<section class="detail-section also-at" aria-labelledby="company-history-heading"><h2 id="company-history-heading">Also at ${escapeHtml(job.company)}</h2>${recentCompanyWarning}${otherRoles.length ? `<ul class="company-roles">${otherRoles.map((other) => `<li><button class="company-role interactive" type="button" data-job-key="${escapeHtml(other.dedupe_key)}"><span>${escapeHtml(other.title)}</span><span class="leader" aria-hidden="true"></span><span>${escapeHtml(statusLabel(other.status || "new"))}</span></button></li>`).join("")}</ul>` : ""}</section>` : ""}
+      <section class="detail-section notes-pad" aria-labelledby="notes-heading"><h2 id="notes-heading">Notes</h2><textarea id="job-notes" rows="5" aria-labelledby="notes-heading" placeholder="Add context for your next step">${escapeHtml(job.notes || "")}</textarea><small id="notes-state" aria-live="polite"></small></section>
+      <section class="detail-section activity" aria-labelledby="activity-heading"><h2 id="activity-heading" tabindex="-1">Activity</h2><div class="status-line"><span class="status-dot" data-status="${escapeHtml(job.status || "new")}" aria-hidden="true"></span><strong>${escapeHtml(visibleStatus)}</strong>${dayCountMarkup(job.status, job.applied_at)}${job.application_updated_at ? `<time datetime="${escapeHtml(job.application_updated_at)}" title="${escapeHtml(formatAbsolute(job.application_updated_at))}">${escapeHtml(formatDate(job.application_updated_at))}</time>` : ""}${statusSelectMarkup(job, "data-job-status-select")}</div>${activityDetails}${interviewDetails}${job.resume_name ? `<p class="resume-sent"><span>Resume sent</span><strong>${escapeHtml(job.resume_name)}</strong></p>` : ""}</section>
+      <section class="detail-section fine-print" aria-labelledby="posting-details-heading"><h2 id="posting-details-heading">Fine print</h2><dl class="detail-facts">${factItem("First seen", formatAbsolute(job.first_seen))}${factItem("Last seen", formatAbsolute(job.last_seen))}${termInLedger ? "" : factItem("Term", job.terms)}${factItem("Tags", (job.manual_tags || []).join(", "))}${factItem("Rule tags", (job.rule_tags || []).join(", "))}</dl><div class="posting-detail-actions">${original}<button class="text-button interactive" type="button" data-edit-posting ${pending ? 'aria-disabled="true"' : ""}>${icons.pencil}Edit posting</button><button class="text-button interactive" type="button" data-add-tag>${icons.tag}Add tag</button></div></section>
     </div>
   </article>`;
 }
 
+// people you know there, fetched once per company and kept until contacts change
+function peopleKey(job) {
+  return job?.company_key || (job?.company || "").trim().toLowerCase();
+}
+
+async function loadPeople(job) {
+  const key = peopleKey(job);
+  const entry = state.people.get(key);
+  if (!key || entry?.loading || entry?.epoch === state.peopleEpoch) return;
+  const epoch = state.peopleEpoch;
+  state.people.set(key, { ...entry, loading: true });
+  try {
+    const response = await fetch(`/api/v1/companies?${new URLSearchParams({ name: job.company })}`, { credentials: "same-origin", headers: { Accept: "application/json" } });
+    if (!response.ok) throw new Error("people");
+    const { company } = await response.json();
+    state.people.set(key, { contacts: company?.contacts || [], epoch });
+  } catch {
+    // the next render asks again
+    if (entry) state.people.set(key, entry); else state.people.delete(key);
+    return;
+  }
+  const shown = JSON.stringify(entry?.contacts || []);
+  if (shown !== JSON.stringify(state.people.get(key).contacts) && routeRoot() === "inbox" && peopleKey(currentJob()) === key) renderSelectedJob();
+}
+
+function peopleMarkup(job) {
+  const contacts = [...(state.people.get(peopleKey(job))?.contacts || [])]
+    .sort((a, b) => (a.source === "linkedin_csv") - (b.source === "linkedin_csv") || !a.title - !b.title);
+  if (!contacts.length) return "";
+  const companyHref = `/companies/${encodeURIComponent(job.company || "")}`;
+  const chip = (contact) => {
+    const linkedin = safeHttpsUrl(contact.linkedin_url);
+    const role = contact.title || (contact.source === "linkedin_csv" ? "LinkedIn connection" : "");
+    const inner = `<span class="person-avatar" aria-hidden="true">${escapeHtml(initials(contact.name))}</span><span class="person-text"><strong>${escapeHtml(contact.name)}</strong>${role ? `<span>${escapeHtml(role)}</span>` : ""}</span>`;
+    return linkedin
+      ? `<li><a class="person-chip interactive" href="${escapeHtml(linkedin)}" target="_blank" rel="noopener noreferrer" title="Open LinkedIn">${inner}</a></li>`
+      : `<li><a class="person-chip interactive" href="${companyHref}" data-route>${inner}</a></li>`;
+  };
+  const more = contacts.length - 4;
+  return `<section class="detail-section people" aria-labelledby="people-heading"><h2 id="people-heading">People you know</h2><ul class="people-chips">${contacts.slice(0, 4).map(chip).join("")}${more > 0 ? `<li><a class="person-chip person-more interactive" href="${companyHref}" data-route aria-label="${more} more at ${escapeHtml(job.company)}">+${more}</a></li>` : ""}</ul></section>`;
+}
+
 // one table for bar and More
 const bulkActions = {
-  "inbox-save": { label: "Save", shortcut: "s", run: () => performDecision("saved", "Saved") },
-  "inbox-queue": { label: "Queue", shortcut: "q", run: () => queueSelection() },
-  "inbox-dismiss": { label: "Dismiss", shortcut: "x", run: () => performDecision("archived", "Dismissed") },
-  "inbox-company": { label: "Dismiss company", run: () => dismissSelectedCompanies() },
-  "inbox-restore": { label: "Restore", run: () => performDecision("new", "Restored") },
-  "inbox-tags": { label: "Tags", menu: () => tagMenuItems([...state.selectedKeys]) },
-  "inbox-hide": { label: "Hide…", run: (trigger) => hideInboxJobs([...state.selectedKeys], trigger) },
-  "queue-save": { label: "Save for later", shortcut: "s", run: () => dequeueRows(selectedRows("queue")) },
-  "queue-top": { label: "Move to top", run: () => moveRowsToEdge(selectedRows("queue"), "top") },
-  "queue-bottom": { label: "Move to bottom", run: () => moveRowsToEdge(selectedRows("queue"), "bottom") },
-  "queue-apply": { label: "Apply", run: () => startApplySession(selectedRows("queue")) },
-  "queue-tags": { label: "Tags", menu: () => tagMenuItems(selectedRows("queue")) },
-  "queue-hide": { label: "Hide…", run: (trigger) => hideRows("queue", trigger) },
-  "tracker-status": { label: "Change status", menu: () => trackerStatusItems(selectedRows("tracker")) },
-  "tracker-tags": { label: "Tags", menu: () => tagMenuItems(selectedRows("tracker")) },
-  "tracker-hide": { label: "Hide…", run: (trigger) => hideRows("tracker", trigger) },
+  "inbox-save": { label: "Save", icon: "bookmark", shortcut: "s", run: () => performDecision("saved", "Saved") },
+  "inbox-queue": { label: "Queue", icon: "queue", shortcut: "q", run: () => queueSelection() },
+  "inbox-dismiss": { label: "Dismiss", icon: "close", shortcut: "x", run: () => performDecision("archived", "Dismissed") },
+  "inbox-company": { label: "Dismiss company", icon: "companies", run: () => dismissSelectedCompanies() },
+  "inbox-restore": { label: "Restore", icon: "undo", run: () => performDecision("new", "Restored") },
+  "inbox-tags": { label: "Tag", icon: "tag", menu: () => tagMenuItems([...state.selectedKeys]) },
+  "inbox-hide": { label: "Hide…", icon: "eyeOff", run: (trigger) => hideInboxJobs([...state.selectedKeys], trigger) },
+  "queue-save": { label: "Later", icon: "hourglass", shortcut: "s", run: () => dequeueRows(selectedRows("queue")) },
+  "queue-top": { label: "To top", icon: "toTop", run: () => moveRowsToEdge(selectedRows("queue"), "top") },
+  "queue-bottom": { label: "To bottom", icon: "toBottom", run: () => moveRowsToEdge(selectedRows("queue"), "bottom") },
+  "queue-apply": { label: "Apply", icon: "play", run: () => startApplySession(selectedRows("queue")) },
+  "queue-tags": { label: "Tag", icon: "tag", menu: () => tagMenuItems(selectedRows("queue")) },
+  "queue-hide": { label: "Hide…", icon: "eyeOff", run: (trigger) => hideRows("queue", trigger) },
+  "tracker-status": { label: "Move to", icon: "go", menu: () => trackerStatusItems(selectedRows("tracker")) },
+  "tracker-follow": { label: "Follow up", icon: "alarm", menu: () => followUpItems(selectedRows("tracker")) },
+  "tracker-tags": { label: "Tag", icon: "tag", menu: () => tagMenuItems(selectedRows("tracker")) },
+  "tracker-archive": { label: "Archive", icon: "archive", run: () => bulkTrackerStatus(selectedRows("tracker"), "archived") },
+  "tracker-hide": { label: "Hide…", icon: "eyeOff", run: (trigger) => hideRows("tracker", trigger) },
 };
 
 function bulkButton(id) {
-  const { label, shortcut, menu } = bulkActions[id];
+  const { label, icon, shortcut, menu } = bulkActions[id];
   const popup = menu ? ' aria-haspopup="menu" aria-expanded="false"' : "";
-  const hint = shortcut ? ` aria-keyshortcuts="${ariaKeyshortcuts(shortcut)}" title="${label} (${formatShortcut(shortcut)})"` : "";
-  const kbd = shortcut ? `<kbd class="button-shortcut" aria-hidden="true">${formatShortcut(shortcut)}</kbd>` : "";
-  return `<button class="text-button interactive" type="button" data-bulk="${id}" data-bulk-fold${popup}${hint}>${label}${kbd}</button>`;
+  const hint = shortcut ? ` aria-keyshortcuts="${ariaKeyshortcuts(shortcut)}"` : "";
+  return `<button class="bulk-button interactive" type="button" data-bulk="${id}" data-bulk-fold${popup}${hint}>${icons[icon] || ""}<span>${label}</span></button>`;
 }
 
 function bulkBarShell(name, count, ids, clearLabel = "Clear selection") {
-  return `<div class="bulk-bar" role="group" data-bulk-bar="${name}" aria-label="Bulk actions"><span class="bulk-count"><strong>${new Intl.NumberFormat().format(count)}</strong> selected</span><div class="bulk-actions">${ids.map(bulkButton).join("")}<button class="text-button interactive" type="button" data-bulk-more aria-haspopup="menu" aria-expanded="false" hidden>More${icons.more}</button></div><button class="icon-button interactive" type="button" data-clear-selection="${name}" aria-label="${clearLabel}" aria-keyshortcuts="Escape" title="${clearLabel} (Esc)">${icons.close}</button></div>`;
+  return `<div class="bulk-bar" role="group" data-bulk-bar="${name}" aria-label="Bulk actions"><span class="bulk-count">${new Intl.NumberFormat().format(count)} selected</span><div class="bulk-actions">${ids.map(bulkButton).join("")}<button class="bulk-button interactive" type="button" data-bulk-more aria-haspopup="menu" aria-expanded="false" hidden>${icons.more}<span>More</span></button></div><button class="icon-button interactive" type="button" data-clear-selection="${name}" aria-label="${clearLabel}" aria-keyshortcuts="Escape" title="${clearLabel}">${icons.close}</button></div>`;
 }
 
 function bulkBarMarkup() {
@@ -822,9 +1163,11 @@ function bulkMoreItems(bar, more) {
   });
 }
 
+// floating bars hug their buttons, so they watch the page they float over
 const bulkBarSizes = typeof ResizeObserver === "function" ? new ResizeObserver((entries) => {
-  for (const entry of entries) {
-    if (entry.target.isConnected) fitBulkBar(entry.target); else bulkBarSizes.unobserve(entry.target);
+  for (const { target } of entries) {
+    const bars = target.matches(".bulk-bar") ? [target] : [...target.querySelectorAll(".bulk-bar[data-bulk-bar]")];
+    if (target.isConnected && bars.length) bars.forEach(fitBulkBar); else bulkBarSizes.unobserve(target);
   }
   liftSnackbars();
 }) : null;
@@ -846,7 +1189,7 @@ function fitBulkBar(bar) {
 function mountBulkBars() {
   for (const bar of document.querySelectorAll(".bulk-bar[data-bulk-bar]")) {
     fitBulkBar(bar);
-    bulkBarSizes?.observe(bar);
+    bulkBarSizes?.observe(bar.dataset.bulkBar === "inbox" ? bar : bar.closest(".route-view") || bar);
   }
   liftSnackbars();
 }
@@ -863,7 +1206,22 @@ function selectionArchived() {
 }
 
 function copyMenuMarkup() {
-  return `<button class="icon-button interactive copy-menu" type="button" data-copy-menu aria-haspopup="menu" aria-expanded="false" aria-label="Copy jobs" title="Copy jobs">${icons.copy}<span class="copy-menu-caret" aria-hidden="true">⌄</span></button>`;
+  return `<button class="icon-button interactive copy-menu" type="button" data-copy-menu aria-haspopup="menu" aria-expanded="false" aria-label="Copy jobs" title="Copy">${icons.copy}</button>`;
+}
+
+const SORT_LABELS = { score: "Best match", newest: "Newest", company: "Company" };
+
+function sortMenuItems() {
+  return Object.entries(SORT_LABELS).map(([value, label]) => ({ label, checked: state.sort === value, run: () => setInboxSort(value) }));
+}
+
+function setInboxSort(value) {
+  if (state.sort === value) return;
+  state.sort = value;
+  state.scrollTop = 0;
+  syncInboxUrl();
+  renderInbox();
+  document.querySelector("[data-sort-menu]")?.focus({ preventScroll: true });
 }
 
 function copyMenuItems() {
@@ -889,15 +1247,18 @@ function inboxMarkup() {
   const jobs = filteredJobs();
   const selectedJob = settleSelection(jobs);
   const chips = activeFilterChips();
+  const sort = SORT_LABELS[state.sort] || SORT_LABELS.score;
   return `<section class="inbox-page${state.focus ? " is-focus" : ""}${jobs.length && selectedKeyFromPath() ? " has-route-selection" : ""}">
-    <aside class="inbox-list" aria-label="Job inbox"><div class="list-header"><div class="list-title-row"><h1 tabindex="-1">Inbox</h1><span>${new Intl.NumberFormat().format(jobs.length)}</span></div>${savedViewsMarkup()}<label class="job-search" for="job-search">${icons.search}<input id="job-search" type="search" autocomplete="off" placeholder="Search jobs" value="${escapeHtml(state.query)}" aria-label="Search jobs" aria-keyshortcuts="/"></label><p class="visually-hidden" id="job-search-status" role="status" aria-live="polite">${escapeHtml(searchStatusText(jobs.length))}</p><div class="list-tools"><div class="status-tabs" role="tablist" aria-label="Job status">${visibleStatusTabs()}</div><button class="icon-button interactive" type="button" data-open-filters aria-label="Filter jobs" title="Filter jobs">${icons.filter}</button>${copyMenuMarkup()}<label class="sort-field"><span class="visually-hidden">Sort jobs</span><select id="job-sort" aria-label="Sort jobs"><option value="score" ${state.sort === "score" ? "selected" : ""}>Best match</option><option value="newest" ${state.sort === "newest" ? "selected" : ""}>Newest</option><option value="company" ${state.sort === "company" ? "selected" : ""}>Company</option></select></label></div>${chips ? `<div class="active-filters">${chips}</div>` : ""}</div>
+    <span class="row-slab" aria-hidden="true" data-meld="false"><span class="row-slab-bar"></span></span>
+    <aside class="inbox-list" aria-label="Job inbox"><div class="list-header"><h1 class="visually-hidden" tabindex="-1">Inbox</h1>${savedViewsMarkup()}<p class="visually-hidden" id="job-search-status" role="status" aria-live="polite">${escapeHtml(searchStatusText(jobs.length))}</p><div class="list-tools"><div class="status-tabs" role="tablist" aria-label="Job status">${visibleStatusTabs()}</div><div class="list-actions"><button class="icon-button interactive" type="button" data-open-filters aria-label="Filter jobs" title="Filter">${icons.filter}</button>${copyMenuMarkup()}<button class="icon-button interactive" type="button" data-sort-menu aria-haspopup="menu" aria-expanded="false" aria-label="Sort jobs, ${sort}" title="Sort: ${sort}">${icons.sort}</button></div></div>${chips ? `<div class="active-filters">${chips}</div>` : ""}</div>
       <div class="job-viewport" id="job-viewport" ${jobs.length ? 'role="listbox" aria-multiselectable="true" aria-label="Jobs"' : ""} ${state.copySelectionMode ? 'tabindex="-1"' : ""}>${jobs.length ? '<div class="job-list-layer" id="job-list-layer"></div>' : emptyListMarkup()}</div>${bulkBarMarkup()}</aside>
-    <section class="reading-pane" id="inbox-reading-pane" aria-label="Role detail">${detailMarkup(selectedJob)}</section>
+    <div class="reading-stack"><section class="reading-pane" id="inbox-reading-pane" aria-label="Role detail">${detailMarkup(selectedJob)}</section></div>
   </section>`;
 }
 
 function loadingMarkup() {
-  return `<section class="inbox-page loading-view" aria-label="Loading inbox"><aside class="inbox-list"><div class="list-header skeleton-block"></div><div class="skeleton-rows">${Array.from({ length: 6 }, () => '<div class="skeleton-row skeleton"></div>').join("")}</div></aside><main class="reading-pane"><div class="skeleton-detail skeleton"></div></main></section>`;
+  const row = '<div class="skeleton-row skeleton"><span></span><span></span><span></span></div>';
+  return `<section class="inbox-page loading-view" aria-label="Loading inbox"><aside class="inbox-list"><div class="list-header"><div class="skeleton-tabs skeleton"></div></div><div class="skeleton-rows">${row.repeat(9)}</div></aside><div class="reading-stack"><div class="reading-pane"><div class="skeleton-detail skeleton"><span></span><span></span><span></span><span></span></div></div></div></section>`;
 }
 
 function errorMarkup(message) {
@@ -943,10 +1304,10 @@ async function loadDescription(key, { force = false } = {}) {
     if (state.selectedKey === key && routeRoot() === "inbox") renderSelectedJob();
     if (state.selectedKey === key && window.location.pathname.startsWith("/queue/session/")) renderApplySession();
     if (routeRoot() === "queue" && !window.location.pathname.startsWith("/queue/session/")) {
-      const card = Array.from(document.querySelectorAll(".queue-card")).find((item) => item.dataset.queueKey === key);
+      const card = Array.from(document.querySelectorAll(".queue-card")).find((item) => (item.dataset.queueKey || item.dataset.savedKey) === key);
       const job = state.jobs.find((item) => item.dedupe_key === key);
-      const fact = card?.querySelector(".queue-pay-fact");
-      if (fact && job) fact.querySelector("dd").textContent = queuePayValue(job);
+      const pay = card?.querySelector(".queue-pay");
+      if (pay && job) pay.innerHTML = queuePayMarkup(job);
     }
   }
 }
@@ -1229,14 +1590,15 @@ function bindViewportScroll(viewport) {
 // avoid rebuilding the input
 function refreshInboxResults() {
   if (routeRoot() !== "inbox") return;
+  updateQueueCount();
   const viewport = document.querySelector("#job-viewport");
   if (!viewport || !state.loaded || state.error) { renderInbox(); return; }
   const jobs = filteredJobs();
   const wasEmpty = !viewport.querySelector("#job-list-layer");
   const previousKey = state.selectedKey;
   settleSelection(jobs);
-  const count = document.querySelector(".list-title-row span");
-  if (count) count.textContent = new Intl.NumberFormat().format(jobs.length);
+  const counts = statusCounts();
+  for (const count of document.querySelectorAll(".status-tab [data-count-for]")) count.textContent = new Intl.NumberFormat().format(counts[count.dataset.countFor] || 0);
   const status = document.querySelector("#job-search-status");
   if (status) status.textContent = searchStatusText(jobs.length);
   const chips = activeFilterChips();
@@ -1266,10 +1628,19 @@ function refreshInboxResults() {
 
 function renderInbox({ focus = false } = {}) {
   searchTimer.cancel();
+  updateQueueCount();
   if (state.error) routeView.innerHTML = errorMarkup(state.error);
   else if (!state.loaded) routeView.innerHTML = state.skeletonAt ? loadingMarkup() : "";
   else routeView.innerHTML = inboxMarkup();
   document.title = "Inbox · JobSeer";
+  const search = document.querySelector("#job-search");
+  if (search && search !== document.activeElement && search.value !== state.query) search.value = state.query;
+  slabKey = "";
+  slabStyle = "";
+  slabTrack = null;
+  slabTrackKey = "";
+  slabSizes?.disconnect();
+  for (const node of document.querySelectorAll(".inbox-page, #job-viewport")) slabSizes?.observe(node);
   const pane = document.querySelector("#inbox-reading-pane");
   if (pane) pane.dataset.jobKey = state.selectedKey;
   const viewport = document.querySelector("#job-viewport");
@@ -1280,12 +1651,14 @@ function renderInbox({ focus = false } = {}) {
   }
   if (state.loaded && state.selectedKey) loadDescription(state.selectedKey);
   if (state.loaded && state.selectedKey) showCachedOverview(state.selectedKey);
+  if (state.loaded && state.selectedKey) loadPeople(currentJob());
   if (state.quickFillEnabled && (state.quickFillOpen || state.quickFillPopout)) {
     const job = currentJob();
     const contextKey = job ? `${job.dedupe_key}\u0000${job.company}` : "";
     if (contextKey && contextKey !== state.quickFillContextKey) loadQuickFillContext(); else renderQuickFill();
   }
   mountBulkBars();
+  placeRowSlab();
   if (focus) document.querySelector("#job-title, .inbox-list h1")?.focus({ preventScroll: true });
 }
 
@@ -1297,7 +1670,7 @@ function syncVisibleJobSelection() {
     if (selected) row.setAttribute("aria-current", "true"); else row.removeAttribute("aria-current");
     row.tabIndex = selected ? 0 : -1;
     const check = row.querySelector(".selection-check");
-    if (bulkSelected && !check) row.insertAdjacentHTML("beforeend", '<span class="selection-check" aria-hidden="true">✓</span>');
+    if (bulkSelected && !check) row.insertAdjacentHTML("beforeend", `<span class="selection-check" aria-hidden="true">${icons.check}</span>`);
     if (!bulkSelected) check?.remove();
   }
   const list = document.querySelector(".inbox-list");
@@ -1306,6 +1679,7 @@ function syncVisibleJobSelection() {
   if (oldBar) oldBar.outerHTML = nextBar;
   else if (nextBar) list?.insertAdjacentHTML("beforeend", nextBar);
   mountBulkBars();
+  placeRowSlab();
 }
 
 function renderSelectedJob() {
@@ -1333,6 +1707,7 @@ function renderSelectedJob() {
   syncVisibleJobSelection();
   if (state.loaded && state.selectedKey) loadDescription(state.selectedKey);
   if (state.loaded && state.selectedKey) showCachedOverview(state.selectedKey);
+  if (state.loaded && job) loadPeople(job);
   if (state.quickFillEnabled && (state.quickFillOpen || state.quickFillPopout)) renderQuickFill();
 }
 
@@ -1342,7 +1717,7 @@ function renderPlaceholder(root, { focus = false } = {}) {
   const headline = isSession ? "Application sessions start here." : page[1];
   const description = isSession ? "Choose jobs from the queue before beginning a focused session." : page[2];
   const action = isSession ? ["Return to queue", "/queue"] : [page[3], page[4]];
-  routeView.innerHTML = `<section class="page-shell" aria-labelledby="page-title"><div class="empty-state"><div class="empty-mark" aria-hidden="true">${icons[root] || icons.inbox}</div><h1 id="page-title" tabindex="-1">${escapeHtml(headline)}</h1><p>${escapeHtml(description)}</p>${action[1] === "shortcuts" ? `<button class="tonal-button interactive" type="button" data-open-shortcuts>${escapeHtml(action[0])}</button>` : `<a class="tonal-button interactive" href="${action[1]}" data-route>${escapeHtml(action[0])}</a>`}</div></section>`;
+  routeView.innerHTML = `<section class="page-shell" aria-labelledby="page-title"><div class="empty-state"><div class="empty-mark" aria-hidden="true">${icons[root] || icons.inbox}</div><h1 id="page-title" tabindex="-1">${escapeHtml(headline)}</h1><p>${escapeHtml(description)}</p><a class="tonal-button interactive" href="${action[1]}" data-route>${escapeHtml(action[0])}</a></div></section>`;
   document.title = `${isSession ? "Session" : page[0]} · JobSeer`;
   if (focus) document.querySelector("#page-title")?.focus({ preventScroll: true });
 }
@@ -1363,20 +1738,33 @@ function queueJobs() {
   });
 }
 
-function queueCard(job, index, count) {
-  const deadline = deadlineLabel(job.deadline);
-  const checked = job.liveness_status === "live"
-    ? '<span class="queue-liveness is-live"><span aria-hidden="true">✓</span>Posting live</span>'
-    : job.liveness_status === "closed"
-      ? '<span class="queue-liveness is-closed"><span aria-hidden="true">!</span>Posting closed</span>'
-      : job.liveness_status === "unknown"
-        ? '<span class="queue-liveness"><span aria-hidden="true">?</span>Couldn’t verify</span>'
-      : '<span class="queue-liveness"><span aria-hidden="true">?</span>Not checked</span>';
-  return `<article class="queue-card" data-queue-key="${escapeHtml(job.dedupe_key)}">
-    ${rowSelectMarkup("queue", job)}
-    <button class="queue-drag-handle drag-handle interactive" type="button" data-drag-handle aria-label="Reorder ${escapeHtml(job.title)}" title="Reorder ${escapeHtml(job.title)}">${icons.queue}</button>
-    <div class="queue-card-copy"><h2 title="${escapeHtml(job.title)}">${roleLinkMarkup(job.dedupe_key, job.title)}</h2><p>${escapeHtml(job.company)}</p><dl>${factItem("Location", job.location)}<div class="queue-pay-fact"><dt>Pay</dt><dd>${escapeHtml(queuePayValue(job))}</dd></div>${factItem("Deadline", deadline)}${factItem("Score", job.score == null ? "" : new Intl.NumberFormat().format(job.score))}</dl>${checked}</div>
-    <div class="queue-card-actions"><button class="icon-button interactive" type="button" data-queue-move="up" data-queue-key="${escapeHtml(job.dedupe_key)}" aria-label="Move up, ${escapeHtml(job.title)}" title="Move up, ${escapeHtml(job.title)}" ${index === 0 ? "disabled" : ""}>↑</button><button class="icon-button interactive" type="button" data-queue-move="down" data-queue-key="${escapeHtml(job.dedupe_key)}" aria-label="Move down, ${escapeHtml(job.title)}" title="Move down, ${escapeHtml(job.title)}" ${index === count - 1 ? "disabled" : ""}>↓</button><button class="text-button interactive" type="button" data-queue-remove="${escapeHtml(job.dedupe_key)}">Save for later</button><button class="text-button interactive" type="button" data-queue-hide="${escapeHtml(job.dedupe_key)}" aria-label="Remove, ${escapeHtml(job.title)}">Remove</button>${moreButtonMarkup(job.title)}</div>
+// is the posting still open: icon plus word, never a bare dot
+function postingCheckMarkup(job) {
+  const check = {
+    live: ["live", icons.circleCheck, "Live", "Posting is live"],
+    closed: ["closed", icons.alert, "Closed", "Posting closed"],
+    unknown: ["unverified", icons.alert, "Unverified", "Couldn’t verify the posting"],
+  }[job.liveness_status];
+  return check ? `<span class="posting-check" data-tone="${check[0]}" title="${check[3]}">${check[1]}<span>${check[2]}</span></span>` : "";
+}
+
+function queueMetaMarkup(job) {
+  const dot = '<span class="row-dot" aria-hidden="true">·</span>';
+  return `<p class="queue-meta"><span class="company-name"${tintAttributes(job.company)}>${escapeHtml(job.company)}</span>${job.location ? `${dot}<span>${escapeHtml(job.location)}</span>` : ""}<span class="queue-pay">${queuePayMarkup(job)}</span></p>`;
+}
+
+function rowActionMarkup(attr, key, icon, label, title) {
+  return `<button class="icon-button interactive" type="button" ${attr}="${key}" aria-label="${escapeHtml(label)}, ${escapeHtml(title)}" title="${escapeHtml(label)}">${icons[icon]}</button>`;
+}
+
+function queueCard(job) {
+  const key = escapeHtml(job.dedupe_key);
+  return `<article class="queue-card" data-queue-key="${key}">
+    <button class="queue-drag-handle drag-handle interactive" type="button" data-drag-handle aria-label="Reorder ${escapeHtml(job.title)}" title="Drag to reorder">${icons.grip}</button>
+    <span class="queue-mark">${companyLogoMarkup(job.company)}${rowSelectMarkup("queue", job)}</span>
+    <div class="queue-card-copy"><h2>${roleLinkMarkup(job.dedupe_key, job.title)}</h2>${queueMetaMarkup(job)}</div>
+    <div class="queue-card-actions">${rowActionMarkup("data-queue-apply", key, "play", "Apply now", job.title)}${rowActionMarkup("data-queue-applied", key, "check", "Mark applied", job.title)}${rowActionMarkup("data-queue-remove", key, "hourglass", "Later", job.title)}${rowActionMarkup("data-queue-out", key, "close", "Remove from queue", job.title)}${moreButtonMarkup(job.title)}</div>
+    ${postingCheckMarkup(job)}<span class="queue-deadline">${daysLeftMarkup(job.deadline)}</span>
   </article>`;
 }
 
@@ -1388,28 +1776,17 @@ function savedJobs() {
 
 function savedCard(job) {
   const key = escapeHtml(job.dedupe_key);
-  const deadline = deadlineLabel(job.deadline);
-  const where = [job.company, job.location].filter(Boolean).map(escapeHtml).join(" · ");
-  return `<article class="saved-card" data-saved-key="${key}"><div class="saved-card-copy"><h3>${roleLinkMarkup(job.dedupe_key, job.title)}</h3><p>${where}</p>${deadline ? `<p class="saved-deadline">Deadline ${escapeHtml(deadline)}</p>` : ""}</div><div class="saved-card-actions"><button class="tonal-button interactive" type="button" data-saved-queue="${key}">Back to queue</button><button class="text-button interactive" type="button" data-saved-hide="${key}" aria-label="Remove, ${escapeHtml(job.title)}">Remove</button></div></article>`;
+  return `<article class="queue-card is-later" data-saved-key="${key}">
+    <span class="queue-mark">${companyLogoMarkup(job.company)}</span>
+    <div class="queue-card-copy"><h3>${roleLinkMarkup(job.dedupe_key, job.title)}</h3>${queueMetaMarkup(job)}</div>
+    <div class="queue-card-actions">${rowActionMarkup("data-saved-queue", key, "queue", "Back to queue", job.title)}${rowActionMarkup("data-saved-out", key, "close", "Remove from Later", job.title)}${moreButtonMarkup(job.title)}</div>
+    <span class="queue-deadline">${daysLeftMarkup(job.deadline)}</span>
+  </article>`;
 }
 
-// Queued or Saved for later, kept in the URL so a reload or a link keeps it
-function queueView() {
-  return new URLSearchParams(window.location.search).get("show") === "saved" ? "saved" : "queued";
-}
-
-function queueFilterMarkup(view, queued, saved) {
-  const number = (count) => new Intl.NumberFormat().format(count);
-  const button = (value, label, count) => `<button class="status-tab interactive" type="button" data-queue-filter="${value}" aria-pressed="${view === value}"><span>${label}</span><span class="count">${number(count)}</span></button>`;
-  return `<div class="queue-filter" role="group" aria-label="Show">${button("queued", "Queued", queued)}${button("saved", "Saved for later", saved)}</div>`;
-}
-
-function setQueueView(view) {
-  if (view === queueView()) return;
-  state.rowSelection.queue.keys.clear();
-  history.replaceState(history.state || {}, "", view === "saved" ? "/queue?show=saved" : "/queue");
-  renderQueue();
-  document.querySelector(`[data-queue-filter="${view}"]`)?.focus({ preventScroll: true });
+// the fan with a line or two, for lists with nothing left in them
+function clearStateMarkup(title, detail, action = "") {
+  return `<div class="clear-state">${openingFan(3, `clear:${title}`)}<h2 tabindex="-1">${title}</h2>${detail ? `<p>${detail}</p>` : ""}${action}</div>`;
 }
 
 async function queueSavedJob(key) {
@@ -1422,7 +1799,7 @@ async function queueSavedJob(key) {
     job.status = (await patchJob(job, "queued")).status;
     jobsWriteLanded();
     offerUndoSnackbar("Back in the queue.", [key], async () => {
-      try { job.status = (await patchJob(job, previous)).status; renderQueue(); showSnackbar("Saved for later again."); }
+      try { job.status = (await patchJob(job, previous)).status; renderQueue(); showSnackbar("Moved to Later again."); }
       catch (error) { showSnackbar(error.message || "Couldn't undo."); }
     });
   } catch (error) {
@@ -1434,6 +1811,8 @@ async function queueSavedJob(key) {
 
 function renderQueue({ focus = false } = {}) {
   document.title = "Queue · JobSeer";
+  updateQueueCount();
+  const later = new URLSearchParams(window.location.search).get("show") === "saved";
   if (state.error) {
     routeView.innerHTML = errorMarkup(state.error);
   } else if (!state.loaded) {
@@ -1441,28 +1820,29 @@ function renderQueue({ focus = false } = {}) {
   } else {
     const jobs = queueJobs();
     const saved = savedJobs();
-    const view = queueView();
     const held = heldRowSelect();
-    const count = (n) => `${new Intl.NumberFormat().format(n)} ${n === 1 ? "role" : "roles"}`;
-    const subtitle = view === "saved"
-      ? (saved.length ? `${count(saved.length)} set aside. Queue one when you're ready for it.` : "Nothing set aside right now.")
-      : (jobs.length ? `${count(jobs.length)}, ordered for a focused pass.` : "Your next application session starts here.");
-    const start = view === "queued" && jobs.length ? `<button class="filled-button interactive" type="button" data-start-session ${state.sessionStarting ? 'aria-disabled="true" aria-busy="true"' : ""}>${state.sessionStarting ? "Checking postings…" : "Start session"}</button>` : "";
-    const body = view === "saved"
-      ? (saved.length ? `<div class="saved-list" aria-label="Saved for later">${saved.map(savedCard).join("")}</div>` : `<div class="empty-state"><h2>Nothing saved for later.</h2><p>Use Save for later on a queued job or during a session, and it waits here until you want it back.</p></div>`)
-      : (jobs.length ? `<div class="queue-list" aria-label="Queued jobs">${jobs.map((job, index) => queueCard(job, index, jobs.length)).join("")}</div>` : `<div class="empty-state"><h2>Queue a role worth your time.</h2><p>Jobs you queue from Inbox will wait here in deadline order.</p><a class="tonal-button interactive" href="/inbox" data-route>Find roles</a></div>`);
-    routeView.innerHTML = `<section class="queue-page" aria-labelledby="queue-title"><header class="queue-heading"><div><h1 id="queue-title" tabindex="-1">Apply queue</h1><p>${subtitle}</p></div>${start}</header>${queueFilterMarkup(view, jobs.length, saved.length)}${body}</section>`;
+    const fresh = state.jobs.filter((job) => (job.status || "new") === "new").length;
+    const start = jobs.length ? `<button class="filled-button interactive" type="button" data-start-session ${state.sessionStarting ? 'aria-disabled="true" aria-busy="true"' : ""}>${icons.play}${state.sessionStarting ? "Checking postings…" : "Start session"}</button>` : "";
+    const list = jobs.length
+      ? `<div class="queue-list" aria-label="Queued jobs">${jobs.map(queueCard).join("")}</div>`
+      : clearStateMarkup("Queue clear", fresh ? `${new Intl.NumberFormat().format(fresh)} new in Inbox` : "", `<a class="secondary-button interactive" href="/inbox" data-route>${icons.inbox}Open Inbox</a>`);
+    const laterGroup = saved.length ? `<section class="queue-later" aria-labelledby="later-title"><h2 id="later-title" tabindex="-1">${icons.hourglass}<span>Later</span><span class="count-badge">${new Intl.NumberFormat().format(saved.length)}</span></h2><div class="saved-list">${saved.map(savedCard).join("")}</div></section>` : "";
+    routeView.innerHTML = `<section class="queue-page" aria-labelledby="queue-title"><header class="queue-heading"><h1 class="visually-hidden" id="queue-title" tabindex="-1">Queue</h1>${start}</header>${list}${laterGroup}</section>`;
     syncRowSelection("queue");
     if (held && !focus) focusRowSelect("queue", held);
   }
-  if (focus) document.querySelector("#queue-title, .empty-state h2")?.focus({ preventScroll: true });
+  if (focus) {
+    const target = (later && document.querySelector("#later-title")) || document.querySelector("#queue-title");
+    target?.focus({ preventScroll: !later });
+    if (later) target?.scrollIntoView({ block: "start" });
+  }
   queuePayObserver?.disconnect();
   if (state.loaded && !state.error && "IntersectionObserver" in window) {
     const observer = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
         observer.unobserve(entry.target);
-        const key = entry.target.dataset.queueKey;
+        const key = entry.target.dataset.queueKey || entry.target.dataset.savedKey;
         const job = state.jobs.find((item) => item.dedupe_key === key);
         if (job && !job.pay && !state.descriptions.has(key)) void loadDescription(key);
       }
@@ -1491,104 +1871,541 @@ function statusSelectMarkup(job, attribute) {
   return `<label class="status-editor"><span class="visually-hidden">Change status for ${escapeHtml(job.title)}</span><select ${attribute}="${escapeHtml(job.dedupe_key)}" aria-label="Change status for ${escapeHtml(job.title)}" ${state.statusSaving.has(job.dedupe_key) ? "disabled" : ""}>${options.map((status) => `<option value="${status}" ${status === job.status ? "selected" : ""}>${escapeHtml(statusLabel(status))}</option>`).join("")}</select></label>`;
 }
 
+// --- tracker ---
+
+const TRACKER_DISPLAY_KEY = "jobseer.trackerDisplay";
+const TRACKER_VIEWS = [["list", "List", "list"], ["board", "Board", "tracker"], ["calendar", "Calendar", "calendar"]];
+const LIST_LANES = ["offer", "interviewing", "applying", "applied", "no_reply", "rejected"];
+const BOARD_LANES = ["applying", "applied", "interviewing", "offer", "no_reply", "rejected"];
+// busy lanes go compact on auto
+const BUSY_LANES = new Set(["applied", "no_reply", "rejected"]);
+const MOVE_STATUSES = ["applied", "interviewing", "offer", "rejected"];
+const laneIcons = { applying: "play", applied: "send", interviewing: "users", offer: "star", no_reply: "mailX", rejected: "close" };
+const trackerSorts = [["last_activity", "Last activity"], ["applied", "Date applied"], ["company", "Company"], ["manual", "Manual"]];
+const CALENDAR_KINDS = [["interview", "Interviews"], ["reminder", "Follow-ups"], ["deadline", "Closing dates"]];
+const HOUR = 64;
+
+function trackerDisplay() {
+  if (!state.trackerDisplay) {
+    let raw = null;
+    try { raw = localStorage.getItem(TRACKER_DISPLAY_KEY); } catch { /* storage is optional */ }
+    state.trackerDisplay = readDisplay(raw);
+  }
+  return state.trackerDisplay;
+}
+
+function saveTrackerDisplay(change) {
+  state.trackerDisplay = { ...trackerDisplay(), ...change };
+  try { localStorage.setItem(TRACKER_DISPLAY_KEY, JSON.stringify(state.trackerDisplay)); } catch { /* storage is optional */ }
+}
+
 function parseTrackerUrl() {
   const params = new URLSearchParams(window.location.search);
-  state.trackerView = params.get("view") === "board" ? "board" : params.get("view") === "calibration" ? "calibration" : "table";
-  state.trackerStatus = allowedStatuses.has(params.get("status")) ? params.get("status") : "all";
-  state.trackerSort = ["company", "status", "applied", "last_activity", "manual"].includes(params.get("sort")) ? params.get("sort") : "last_activity";
+  const view = params.get("view");
+  const sort = params.get("sort");
+  state.trackerView = TRACKER_VIEWS.some(([value]) => value === view) ? view : "list";
+  state.trackerStatus = LANES.includes(params.get("status")) ? params.get("status") : "all";
+  state.trackerSort = trackerSorts.some(([value]) => value === sort) ? sort : "last_activity";
   state.trackerQuery = params.get("q") || "";
 }
 
 function syncTrackerUrl({ replace = false } = {}) {
   const params = new URLSearchParams();
-  if (state.trackerView !== "table") params.set("view", state.trackerView);
+  if (state.trackerView !== "list") params.set("view", state.trackerView);
   if (state.trackerStatus !== "all") params.set("status", state.trackerStatus);
   if (state.trackerSort !== "last_activity") params.set("sort", state.trackerSort);
   if (state.trackerQuery) params.set("q", state.trackerQuery);
   history[replace ? "replaceState" : "pushState"]({}, "", `/tracker${params.size ? `?${params}` : ""}`);
 }
 
+function trackerLane(job) {
+  return laneOf(job, { quietDays: trackerDisplay().quietDays });
+}
+
 function trackerApplications() {
   const parsed = parseQuery(state.trackerQuery);
   const applications = [...(state.trackerData?.applications || [])].filter((job) =>
-    (state.trackerStatus === "all" || job.status === state.trackerStatus)
+    (state.trackerStatus === "all" || trackerLane(job) === state.trackerStatus)
     && (isEmptyQuery(parsed) || scoreRow(parsed, job) !== null)
   );
   applications.sort(trackerCompare(state.trackerSort));
   return applications;
 }
 
-function trackerInsights(applications) {
+function jobReminders(key) {
+  return (state.trackerData?.reminders || []).filter((item) => item.dedupe_key === key);
+}
+
+// an unanswered follow-up tints the day count
+function followUpDue(key) {
   const now = Date.now();
-  const appliedWeek = applications.filter((job) => job.applied_at && now - new Date(job.applied_at) <= 7 * 86400000).length;
-  const withDate = applications.filter((job) => job.applied_at);
-  const responses = withDate.filter((job) => ["interviewing", "offer", "rejected"].includes(job.status)).length;
-  const responseRate = withDate.length ? `${Math.round((responses / withDate.length) * 100)}%` : "None yet";
-  const resumes = new Map();
-  for (const job of withDate) {
-    const name = job.resume_name || "Not recorded";
-    const value = resumes.get(name) || { total: 0, responses: 0 };
-    value.total += 1;
-    if (["interviewing", "offer", "rejected"].includes(job.status)) value.responses += 1;
-    resumes.set(name, value);
+  return jobReminders(key).some((item) => item.kind === "follow_up" && item.status === "pending" && new Date(item.due_at) <= now);
+}
+
+function nextInterview(key) {
+  const now = Date.now();
+  return (state.trackerData?.interviews || []).find((item) => item.dedupe_key === key && !item.cancelled_at && new Date(item.ends_at || item.starts_at) >= now) || null;
+}
+
+function shortDate(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.valueOf())) return "";
+  const year = date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" };
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", ...year }).format(date);
+}
+
+function clockTime(value) {
+  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(value));
+}
+
+// 2:00 – 2:45 PM, not PM twice
+function clockRange(start, end) {
+  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).formatRange(new Date(start), new Date(end));
+}
+
+// this week reads as a weekday, later as a date
+function soonLabel(value) {
+  const date = new Date(value);
+  const days = daysBetween(Date.now(), date);
+  const minute = date.getMinutes() ? { minute: "2-digit" } : {};
+  if (days >= 0 && days < 6) return new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", ...minute }).format(date);
+  return shortDate(date);
+}
+
+function timeHint(at) {
+  const days = daysBetween(Date.now(), at);
+  return new Intl.DateTimeFormat(undefined, { ...(days === 0 ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" }).format(at);
+}
+
+function firstLine(text) {
+  return String(text || "").split("\n").map((line) => line.trim()).find(Boolean) || "";
+}
+
+function laneTitle(lane, count) {
+  return `${icons[laneIcons[lane]]}<span class="lane-label">${LANE_LABELS[lane]}</span><span class="lane-count">${new Intl.NumberFormat().format(count)}</span>`;
+}
+
+// --- toolbar ---
+
+function trackerToolbarMarkup() {
+  const view = state.trackerView;
+  const tabs = TRACKER_VIEWS.map(([value, label, icon]) => `<button class="view-tab interactive" type="button" data-tracker-view="${value}" aria-pressed="${view === value}" aria-label="${label}" title="${label}">${icons[icon]}</button>`).join("");
+  const tool = (attr, icon, label, extra = "") => `<button class="icon-button interactive" type="button" ${attr} aria-label="${label}" title="${label}"${extra}>${icons[icon]}</button>`;
+  const menu = ' aria-haspopup="menu" aria-expanded="false"';
+  if (view === "calendar") {
+    const shown = weekStart(state.trackerWeek || Date.now()).getTime() === weekStart(Date.now()).getTime();
+    const filtered = state.calendarHidden.size > 0;
+    return `<div class="tracker-bar"><div class="view-tabs" role="group" aria-label="View">${tabs}</div><h2 class="calendar-title" id="calendar-title" aria-live="polite">${escapeHtml(calendarTitle())}</h2>
+      <div class="tracker-tools"><button class="secondary-button interactive" type="button" data-calendar-today${shown ? ' aria-disabled="true"' : ""}>Today</button>${tool('data-calendar-step="-1"', "chevronLeft", "Previous week")}${tool('data-calendar-step="1"', "chevronRight", "Next week")}<span class="tool-gap" aria-hidden="true"></span>${tool(`data-tracker-filter${filtered ? ' data-on=""' : ""}`, "filter", "Filter", menu)}<a class="icon-button interactive" href="/api/v1/interviews.ics" aria-label="Export interviews" title="Export interviews">${icons.download}</a></div></div>`;
   }
-  const bestResume = [...resumes].sort((a, b) => b[1].responses - a[1].responses || b[1].total - a[1].total)[0];
-  const sources = new Map();
-  for (const job of applications) for (const source of sourceList(job)) sources.set(source, (sources.get(source) || 0) + 1);
-  const topSource = [...sources].sort((a, b) => b[1] - a[1])[0];
-  return `<div class="tracker-insights" aria-label="Application insights">
-    <div><strong>${new Intl.NumberFormat().format(appliedWeek)}</strong><span>Applied this week</span></div>
-    <div><strong>${responseRate}</strong><span>Response rate</span></div>
-    <div><strong>${escapeHtml(bestResume?.[0] || "No resume data")}</strong><span>${bestResume ? `${bestResume[1].responses} of ${countLabel(bestResume[1].total, "response")}` : "By resume version"}</span></div>
-    <div><strong>${escapeHtml(topSource?.[0] || "No source data")}</strong><span>${topSource ? countLabel(topSource[1], "application") : "Funnel by source"}</span></div>
-  </div>`;
+  const searching = state.trackerSearchOpen || Boolean(state.trackerQuery);
+  const filtered = state.trackerStatus !== "all";
+  const order = view === "list"
+    ? tool("data-tracker-sort-menu", "sort", "Sort", menu)
+    : tool("data-tracker-display", "sliders", "Display", ' aria-haspopup="dialog" aria-expanded="false" aria-controls="tracker-display"');
+  const search = searching ? `<label class="tracker-search"><input id="tracker-search" type="search" placeholder="Search applications" value="${escapeHtml(state.trackerQuery)}" aria-label="Search applications" autocomplete="off"></label>` : "";
+  return `<div class="tracker-bar"><div class="view-tabs" role="group" aria-label="View">${tabs}</div>${search}
+    <div class="tracker-tools">${tool("data-tracker-search", "search", "Search", ` aria-pressed="${searching}"`)}${tool(`data-tracker-filter${filtered ? ' data-on=""' : ""}`, "filter", filtered ? `Filter, ${LANE_LABELS[state.trackerStatus]}` : "Filter", menu)}${order}${tool("data-export-tracker", "download", "Export CSV")}</div></div>`;
 }
 
-function interviewMarkup(item) {
-  const cancelled = Boolean(item.cancelled_at);
-  return `<article class="${cancelled ? "is-cancelled" : ""}" data-interview-id="${item.id}"><time datetime="${escapeHtml(item.starts_at)}">${escapeHtml(formatAbsolute(item.starts_at))}</time><div><strong>${escapeHtml(item.company)}</strong><span>${roleLinkMarkup(item.dedupe_key, item.title)}${item.location ? ` · ${escapeHtml(item.location)}` : ""}</span>${cancelled ? '<span class="interview-status">Cancelled</span>' : ""}</div><div class="row-actions">${cancelled ? "" : `<a class="text-button interactive" href="/api/v1/interviews.ics?id=${item.id}">.ics</a>`}${moreButtonMarkup(`${item.company} interview`)}</div></article>`;
+function trackerFilterItems() {
+  if (state.trackerView === "calendar") {
+    return CALENDAR_KINDS.map(([kind, label]) => ({
+      label, checked: !state.calendarHidden.has(kind),
+      run: () => { if (!state.calendarHidden.delete(kind)) state.calendarHidden.add(kind); renderTracker(); },
+    }));
+  }
+  const counts = new Map();
+  for (const job of state.trackerData?.applications || []) counts.set(trackerLane(job), (counts.get(trackerLane(job)) || 0) + 1);
+  const total = state.trackerData?.applications?.length || 0;
+  return [["all", "All", total], ...LIST_LANES.map((lane) => [lane, LANE_LABELS[lane], counts.get(lane) || 0])].map(([value, label, count], index) => ({
+    label, hint: new Intl.NumberFormat().format(count), checked: state.trackerStatus === value, divider: index === 1,
+    run: () => { state.trackerStatus = value; syncTrackerUrl(); renderTracker(); },
+  }));
 }
 
-function interviewsMarkup(applications) {
-  const { upcoming, past, scheduled } = splitInterviews(state.trackerData?.interviews || []);
-  const options = applications.map((job) => `<option value="${escapeHtml(job.dedupe_key)}">${escapeHtml(job.company)}, ${escapeHtml(job.title)}</option>`).join("");
-  const pastMarkup = past.length ? `<details class="interview-past" ${state.pastInterviewsOpen ? "open" : ""}><summary>Past interviews (${new Intl.NumberFormat().format(past.length)})</summary><div class="interview-list">${past.map(interviewMarkup).join("")}</div></details>` : "";
-  return `<section class="tracker-section" aria-labelledby="interviews-title"><div class="section-heading"><div><h2 id="interviews-title" tabindex="-1">Interviews</h2><p>${scheduled ? `${scheduled} upcoming.` : "Keep interview details with the application."}</p></div>${scheduled ? '<a class="outlined-button interactive" href="/api/v1/interviews.ics">Export .ics</a>' : ""}</div>${upcoming.length ? `<div class="interview-list">${upcoming.map(interviewMarkup).join("")}</div>` : ""}${pastMarkup}<details class="interview-add"><summary>Add interview</summary><form id="interview-form"><label>Application<select name="dedupe_key" required><option value="">Choose application</option>${options}</select></label><label>Starts<input name="starts_at" type="datetime-local" required></label><label>Ends <span>(optional)</span><input name="ends_at" type="datetime-local"></label><label>Location <span>(optional)</span><input name="location" type="text" maxlength="500" autocomplete="off"></label><label>Notes <span>(optional)</span><textarea name="notes" rows="3" maxlength="20000"></textarea></label><button class="outlined-button interactive" type="submit">Save interview</button></form></details></section>`;
+function trackerSortItems() {
+  return trackerSorts.map(([value, label]) => ({
+    label, checked: state.trackerSort === value,
+    run: () => { state.trackerSort = value; syncTrackerUrl(); renderTracker(); },
+  }));
 }
 
-function trackerTableMarkup(applications) {
-  if (!applications.length) return '<div class="empty-state"><h2>No applications match.</h2><p>Change the Tracker filters or apply to a role from Queue.</p><a class="tonal-button interactive" href="/queue" data-route>Open queue</a></div>';
-  return `<div class="tracker-table-wrap"><table class="tracker-table"><thead><tr><th class="select-cell"><label class="row-select"><input type="checkbox" data-row-select-all="tracker" aria-label="Select all applications in this view"><span class="row-select-box" aria-hidden="true"></span></label></th><th><button type="button" data-tracker-sort="company">Company</button></th><th>Role</th><th><button type="button" data-tracker-sort="status">Status</button></th><th><button type="button" data-tracker-sort="applied">Applied</button></th><th><button type="button" data-tracker-sort="last_activity">Last activity</button></th><th>Next step</th><th>Resume</th><th>Source</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody>${applications.map((job) => `<tr data-tracker-key="${escapeHtml(job.dedupe_key)}"><td class="select-cell">${rowSelectMarkup("tracker", job)}</td><td class="company-cell"><a href="/companies/${encodeURIComponent(job.company)}" data-route>${escapeHtml(job.company)}</a>${job.connections_count ? `<span class="connections-count">${countLabel(job.connections_count, "connection")}</span>` : ""}</td><td data-label="Role">${roleLinkMarkup(job.dedupe_key, job.title)}</td><td data-label="Status"><div class="tracker-status-cell">${statusMarkup(job.status)}${statusSelectMarkup(job, "data-tracker-status-select")}</div></td><td data-label="Applied">${job.applied_at ? `<div>${escapeHtml(formatDate(job.applied_at))}${dayCountMarkup(job.status, job.applied_at)}</div>` : ""}</td><td data-label="Last activity">${escapeHtml(job.application_updated_at ? formatDate(job.application_updated_at) : "")}</td><td data-label="Next step"><input class="next-step-input" type="text" maxlength="1000" value="${escapeHtml(job.next_step || "")}" placeholder="Add next step" aria-label="Next step for ${escapeHtml(job.title)}" data-next-step="${escapeHtml(job.dedupe_key)}"></td><td data-label="Resume">${escapeHtml(job.resume_name || "")}</td><td data-label="Source">${escapeHtml(sourceList(job).join(", "))}</td><td class="row-menu-cell">${moreButtonMarkup(job.title)}</td></tr>`).join("")}</tbody></table></div>`;
+// --- list ---
+
+function appliedCellMarkup(job) {
+  if (!job.applied_at) return "";
+  const due = followUpDue(job.dedupe_key);
+  return `<time datetime="${escapeHtml(job.applied_at)}">${escapeHtml(shortDate(job.applied_at))}</time>${dayCountMarkup(job.status, job.applied_at)}${due ? '<span class="visually-hidden">, follow-up due</span>' : ""}`;
+}
+
+function trackerRowMarkup(job) {
+  const key = escapeHtml(job.dedupe_key);
+  const due = job.applied_at && followUpDue(job.dedupe_key);
+  return `<tr class="tracker-row" data-tracker-key="${key}">
+    <td class="role-cell"><div class="role-line"><span class="tracker-mark">${companyLogoMarkup(job.company)}${rowSelectMarkup("tracker", job)}</span><span class="role-copy">${roleLinkMarkup(job.dedupe_key, job.title)}<span class="company-name"${tintAttributes(job.company)}>${escapeHtml(job.company)}</span></span></div></td>
+    <td class="applied-cell${due ? " is-due" : ""}">${appliedCellMarkup(job)}</td>
+    <td class="next-cell"><input class="next-step-input" type="text" maxlength="1000" value="${escapeHtml(job.next_step || "")}" placeholder="Add next step" aria-label="Next step for ${escapeHtml(job.title)}" data-next-step="${key}"></td>
+    <td class="row-menu-cell">${moreButtonMarkup(job.title)}</td>
+  </tr>`;
+}
+
+function trackerListMarkup(applications) {
+  const display = trackerDisplay();
+  const lanes = lanesFor(applications, { quietDays: display.quietDays });
+  const groups = LIST_LANES.filter((lane) => lanes.get(lane).length).map((lane) => {
+    const jobs = lanes.get(lane);
+    // a filter to one lane shows it open
+    const pinned = state.trackerStatus === lane;
+    const open = pinned || !display.fold.includes(lane);
+    const head = pinned
+      ? `<span class="lane-toggle">${laneTitle(lane, jobs.length)}</span>`
+      : `<button class="lane-toggle interactive" type="button" data-tracker-fold="${lane}" aria-expanded="${open}">${icons.chevronDown}${laneTitle(lane, jobs.length)}</button>`;
+    return `<tbody class="lane-group" data-lane="${lane}"><tr class="lane-row"><th colspan="4" scope="rowgroup">${head}</th></tr>${open ? jobs.map(trackerRowMarkup).join("") : ""}</tbody>`;
+  }).join("");
+  return `<table class="tracker-list"><thead><tr><th class="role-head"><label class="row-select select-all"><input type="checkbox" data-row-select-all="tracker" aria-label="Select all shown applications"><span class="row-select-box" aria-hidden="true"></span></label>Role</th><th>Applied</th><th>Next step</th><th><span class="visually-hidden">Actions</span></th></tr></thead>${groups}</table>`;
+}
+
+// --- agenda ---
+
+function agendaItemMarkup(item) {
+  if (item.kind === "interview") {
+    const interview = item.interview;
+    const detail = [firstLine(interview.notes), interview.location].filter(Boolean).join(" · ");
+    return `<li class="agenda-item is-interview" data-interview-id="${interview.id}">
+      <span class="agenda-icon"${tintAttributes(interview.company)} aria-hidden="true">${icons.calendar}</span>
+      <span class="agenda-copy"><a class="agenda-title" href="${escapeHtml(jobHref(interview.dedupe_key))}" data-route>${escapeHtml(interview.company)}</a>${detail ? `<span class="agenda-detail">${escapeHtml(detail)}</span>` : ""}</span>
+      <time class="agenda-when" datetime="${escapeHtml(interview.starts_at)}">${escapeHtml(clockTime(interview.starts_at))}</time>
+      ${moreButtonMarkup(`${interview.company} interview`)}
+    </li>`;
+  }
+  const reminder = item.reminder;
+  const title = reminderTitle(reminder);
+  const job = trackedJob(reminder.dedupe_key);
+  const quiet = reminder.kind === "follow_up" && job?.applied_at ? daysBetween(job.applied_at) : null;
+  const detail = quiet !== null ? `No reply in ${countLabel(quiet, "day")}` : reminder.kind === "follow_up" ? reminder.title : reminder.company;
+  return `<li class="agenda-item${item.overdue ? " is-overdue" : ""}" data-reminder-id="${reminder.id}">
+    <button class="agenda-check interactive" type="button" data-reminder-done="${reminder.id}" aria-label="Done, ${escapeHtml(title)}" title="Done">${icons.check}</button>
+    <span class="agenda-copy"><a class="agenda-title" href="${escapeHtml(jobHref(reminder.dedupe_key))}" data-route>${escapeHtml(title)}</a><span class="agenda-detail">${escapeHtml(detail)}</span></span>
+    ${item.overdue ? `<time class="agenda-when" datetime="${escapeHtml(reminder.due_at)}">${escapeHtml(shortDate(reminder.due_at))}</time>` : ""}
+    <button class="icon-button agenda-snooze interactive" type="button" data-reminder-snooze="${reminder.id}" aria-haspopup="menu" aria-expanded="false" aria-label="Snooze, ${escapeHtml(title)}" title="Snooze">${icons.alarm}</button>
+  </li>`;
+}
+
+function agendaMarkup() {
+  const data = state.trackerData || {};
+  const days = agendaDays(data.reminders || [], data.interviews || []);
+  const body = days.length
+    ? days.map((day) => `<section class="agenda-day${day.offset === 0 ? " is-today" : ""}" aria-labelledby="agenda-day-${day.key}"><h3 id="agenda-day-${day.key}">${escapeHtml(dayLabel(day.day))}</h3><ul>${day.items.map(agendaItemMarkup).join("")}</ul></section>`).join("")
+    : '<p class="agenda-clear">Nothing due</p>';
+  return `<aside class="agenda" aria-labelledby="agenda-title"><h2 class="visually-hidden" id="agenda-title" tabindex="-1">Agenda</h2><button class="icon-button agenda-add interactive" type="button" data-agenda-add aria-haspopup="menu" aria-expanded="false" aria-label="Add to agenda" title="Add">${icons.plus}</button>${body}</aside>`;
+}
+
+// --- board ---
+
+function cardMarkup(job, compact, display) {
+  const key = escapeHtml(job.dedupe_key);
+  const age = display.fade && BUSY_LANES.has(trackerLane(job)) ? ageStep(job, { quietDays: display.quietDays }) : 0;
+  const mark = `<span class="card-mark">${companyLogoMarkup(job.company)}${rowSelectMarkup("tracker", job)}</span>`;
+  const tools = `<span class="card-tools"><button class="board-drag-handle drag-handle interactive" type="button" data-drag-handle aria-label="Move ${escapeHtml(job.title)}" title="Drag to move">${icons.grip}</button>${moreButtonMarkup(job.title)}</span>`;
+  if (compact) {
+    return `<article class="board-card is-compact" data-tracker-key="${key}" data-age="${age}">${mark}<span class="card-title">${roleLinkMarkup(job.dedupe_key, job.title)}</span><span class="card-day">${dayCountMarkup(job.status, job.applied_at)}</span>${tools}</article>`;
+  }
+  const interview = nextInterview(job.dedupe_key);
+  const due = trackerLane(job) === "offer" ? jobReminders(job.dedupe_key).find((item) => item.status !== "done") : null;
+  const when = interview ? `<span class="card-when">${icons.alarm}<time datetime="${escapeHtml(interview.starts_at)}">${escapeHtml(soonLabel(interview.starts_at))}</time></span>` : "";
+  const foot = due ? daysLeftMarkup(due.snoozed_until || due.due_at) : `${dayCountMarkup(job.status, job.applied_at)}${when}`;
+  return `<article class="board-card" data-tracker-key="${key}" data-age="${age}">
+    <div class="card-company">${mark}<span class="company-name"${tintAttributes(job.company)}>${escapeHtml(job.company)}</span></div>
+    <h3 class="card-title">${roleLinkMarkup(job.dedupe_key, job.title)}</h3>${foot ? `<div class="card-meta">${foot}</div>` : ""}${tools}
+  </article>`;
+}
+
+// stack id -> its keys, so one box can pick the lot
+const stackKeys = new Map();
+
+function stackMarkup(stack, id, compact, display) {
+  const open = state.trackerStacks.has(id);
+  stackKeys.set(id, stack.jobs.map((job) => job.dedupe_key));
+  const newest = Math.min(...stack.jobs.map((job) => dayCount(job.status, job.applied_at) ?? Infinity));
+  const day = Number.isFinite(newest) ? `<span class="card-day"><span class="day-count" aria-hidden="true">Day ${new Intl.NumberFormat().format(newest)}</span></span>` : "";
+  const head = `<button class="stack-row interactive${open ? " is-open" : ""}" type="button" data-tracker-stack="${escapeHtml(id)}" aria-expanded="${open}">${open ? "" : '<span class="stack-sheets" aria-hidden="true"></span>'}<span class="card-mark">${companyLogoMarkup(stack.company)}</span><span class="stack-label">${new Intl.NumberFormat().format(stack.jobs.length)} ${escapeHtml(stack.company)} roles</span>${open ? icons.chevronDown : day}</button>`;
+  if (open) return head + stack.jobs.map((job) => cardMarkup(job, compact, display)).join("");
+  const label = `Select ${new Intl.NumberFormat().format(stack.jobs.length)} ${stack.company} roles`;
+  return `<div class="stack-wrap">${head}<label class="row-select stack-select"><input type="checkbox" data-stack-select="${escapeHtml(id)}" aria-label="${escapeHtml(label)}" tabindex="-1"><span class="row-select-box" aria-hidden="true"></span></label></div>`;
+}
+
+function selectStack(id) {
+  const keys = stackKeys.get(id) || [];
+  state.trackerStacks.add(id);
+  renderTracker();
+  setRowSelection("tracker", new Set([...state.rowSelection.tracker.keys, ...keys]), keys[0]);
+  anchorRows("tracker", keys[0]);
+}
+
+function weekGroupsMarkup(lane, jobs, compact, display) {
+  return weekGroups(jobs).map((group, index) => {
+    const id = `${lane}:${group.key}`;
+    const open = state.trackerWeeks.has(id) ? state.trackerWeeks.get(id) : index < 2;
+    const items = display.stack ? stackByCompany(group.jobs) : group.jobs.map((job) => ({ type: "job", job }));
+    const cards = open ? items.map((item) => item.type === "stack" ? stackMarkup(item, `${id}:${normalizeCompany(item.company)}`, compact, display) : cardMarkup(item.job, compact, display)).join("") : "";
+    return `<section class="week-group" aria-labelledby="week-${escapeHtml(id.replace(":", "-"))}"><h3 class="week-head" id="week-${escapeHtml(id.replace(":", "-"))}"><button class="week-toggle interactive" type="button" data-tracker-week="${escapeHtml(id)}" aria-expanded="${open}">${icons.chevronDown}<span>${escapeHtml(group.label)}</span><span class="lane-count">${new Intl.NumberFormat().format(group.jobs.length)}</span></button></h3><div class="board-list"${open ? "" : " hidden"}>${cards}</div></section>`;
+  }).join("");
+}
+
+function boardLaneMarkup(lane, jobs, display) {
+  const status = lane === "no_reply" ? "applied" : lane;
+  const count = new Intl.NumberFormat().format(jobs.length);
+  const pinned = state.trackerStatus === lane;
+  // empty lanes fold so they still take drops
+  if (!pinned && (display.fold.includes(lane) || (!jobs.length && !display.emptyLanes))) {
+    const strip = display.fold.includes(lane)
+      ? `<button class="lane-strip interactive" type="button" data-tracker-fold="${lane}" aria-expanded="false" aria-label="${LANE_LABELS[lane]}, ${count}" title="Unfold">${laneTitle(lane, jobs.length)}</button>`
+      : `<h2 class="lane-strip" aria-label="${LANE_LABELS[lane]}, ${count}">${laneTitle(lane, jobs.length)}</h2>`;
+    return `<section class="board-lane is-folded" data-lane="${lane}" data-board-status="${status}" data-sorted="date">${strip}<div class="board-list"></div></section>`;
+  }
+  const compact = display.density === "compact" || (display.density === "auto" && BUSY_LANES.has(lane));
+  const grouped = display.subgroup === "week" && BUSY_LANES.has(lane) && jobs.length > 0;
+  const body = grouped ? weekGroupsMarkup(lane, jobs, compact, display) : `<div class="board-list">${jobs.map((job) => cardMarkup(job, compact, display)).join("")}</div>`;
+  return `<section class="board-lane${compact ? " is-compact" : ""}" data-lane="${lane}" data-board-status="${status}" data-sorted="${grouped || lane === "no_reply" ? "date" : "order"}" aria-labelledby="lane-${lane}"><h2 class="lane-head" id="lane-${lane}">${pinned ? `<span class="lane-toggle">${laneTitle(lane, jobs.length)}</span>` : `<button class="lane-toggle interactive" type="button" data-tracker-fold="${lane}" aria-expanded="true" title="Fold">${laneTitle(lane, jobs.length)}</button>`}</h2><div class="lane-body">${body}</div></section>`;
 }
 
 function trackerBoardMarkup(applications) {
-  return `<div class="tracker-board" aria-label="Applications by status">${boardStatuses.map((status) => {
-    const jobs = applications.filter((job) => job.status === status);
-    return `<section class="board-column" data-board-status="${status}"><header><h2>${escapeHtml(statusLabel(status))}</h2><span>${jobs.length}</span></header><div>${jobs.map((job) => `<article class="board-card" data-tracker-key="${escapeHtml(job.dedupe_key)}">${rowSelectMarkup("tracker", job)}<button class="board-drag-handle drag-handle interactive" type="button" data-drag-handle aria-label="Reorder ${escapeHtml(job.title)}" title="Reorder ${escapeHtml(job.title)}">${icons.queue}</button><a href="/companies/${encodeURIComponent(job.company)}" data-route>${escapeHtml(job.company)}</a><strong>${roleLinkMarkup(job.dedupe_key, job.title)}</strong>${job.connections_count ? `<span>${countLabel(job.connections_count, "connection")}</span>` : ""}${dayCountMarkup(job.status, job.applied_at)}${statusSelectMarkup(job, "data-board-status-select")}${moreButtonMarkup(job.title)}</article>`).join("")}</div></section>`;
-  }).join("")}</div>`;
+  const display = trackerDisplay();
+  const lanes = lanesFor(applications, { quietDays: display.quietDays });
+  return `<div class="tracker-board">${BOARD_LANES.map((lane) => boardLaneMarkup(lane, lanes.get(lane), display)).join("")}</div>`;
 }
 
-function calibrationMarkup(applications) {
-  const bands = [
-    { label: "150 and above", test: (score) => score >= 150 },
-    { label: "100–149", test: (score) => score >= 100 && score < 150 },
-    { label: "Below 100", test: (score) => score < 100 },
-  ];
-  return `<section class="calibration" aria-labelledby="calibration-title"><div class="calibration-intro"><h2 id="calibration-title">Score calibration</h2><p>Discovery scores beside actual outcomes. This view is read-only and never changes scout scoring.</p></div><div class="calibration-grid">${bands.map((band) => {
-    const rows = applications.filter((job) => job.score != null && band.test(Number(job.score)));
-    const responses = rows.filter((job) => ["interviewing", "offer"].includes(job.status)).length;
-    const offers = rows.filter((job) => job.status === "offer").length;
-    return `<article><h3>${band.label}</h3><dl>${factItem("Applications", String(rows.length))}${factItem("Interview or offer", String(responses))}${factItem("Offers", String(offers))}</dl></article>`;
-  }).join("")}</div><div class="calibration-table" role="region" aria-label="Scores and outcomes" tabindex="0"><table><thead><tr><th>Score</th><th>Company</th><th>Role</th><th>Outcome</th></tr></thead><tbody>${applications.filter((job) => job.score != null).sort((a, b) => b.score - a.score).map((job) => `<tr><td>${new Intl.NumberFormat().format(job.score)}</td><td>${escapeHtml(job.company)}</td><td>${escapeHtml(job.title)}</td><td>${statusMarkup(job.status)}</td></tr>`).join("")}</tbody></table></div></section>`;
+// --- display options ---
+
+let displayPanel = null;
+
+function displayPanelMarkup() {
+  const display = trackerDisplay();
+  const select = (name, options, value) => `<select data-display="${name}">${options.map(([option, label]) => `<option value="${option}"${String(option) === String(value) ? " selected" : ""}>${label}</option>`).join("")}</select>`;
+  const toggle = (name, label, on) => `<label class="display-switch"><span>${label}</span><input type="checkbox" role="switch" data-display="${name}"${on ? " checked" : ""}></label>`;
+  const densities = [["roomy", "Roomy"], ["auto", "Auto"], ["compact", "Compact"]];
+  return `<form class="display-form" aria-label="Display">
+    <label class="display-row"><span>Sub-group</span>${select("subgroup", [["week", "Week applied"], ["none", "None"]], display.subgroup)}</label>
+    <label class="display-row"><span>Order</span>${select("sort", trackerSorts, state.trackerSort)}</label>
+    <fieldset class="display-row"><legend>Density</legend><span class="segmented">${densities.map(([value, label]) => `<label><input type="radio" name="density" value="${value}" data-display="density"${display.density === value ? " checked" : ""}><span>${label}</span></label>`).join("")}</span></fieldset>
+    <div class="display-switches">${toggle("stack", "Stack same company", display.stack)}${toggle("fade", "Fade as they wait", display.fade)}${toggle("foldEmpty", "Fold empty lanes", !display.emptyLanes)}</div>
+    <fieldset class="display-row is-stacked"><legend>Fold</legend><span class="fold-chips">${BOARD_LANES.map((lane) => `<label class="fold-chip"><input type="checkbox" data-display="fold" value="${lane}"${display.fold.includes(lane) ? " checked" : ""}><span>${LANE_LABELS[lane]}</span></label>`).join("")}</span></fieldset>
+    <label class="display-row"><span>No reply after</span>${select("quietDays", [14, 21, 30, 45, 60].map((days) => [days, countLabel(days, "day")]), display.quietDays)}</label>
+  </form>`;
 }
 
-const trackerSorts = [["last_activity", "Last activity"], ["applied", "Date applied"], ["company", "Company"], ["status", "Status"], ["manual", "Manual"]];
+function toggleDisplayPanel(trigger, byKeyboard = true) {
+  if (!displayPanel) {
+    displayPanel = document.createElement("div");
+    displayPanel.className = "display-panel";
+    displayPanel.id = "tracker-display";
+    displayPanel.popover = "auto";
+    displayPanel.addEventListener("change", (event) => changeDisplay(event.target));
+    displayPanel.addEventListener("toggle", (event) => {
+      document.querySelector("[data-tracker-display]")?.setAttribute("aria-expanded", String(event.newState === "open"));
+    });
+    document.body.append(displayPanel);
+  }
+  if (displayPanel.matches(":popover-open")) { displayPanel.hidePopover(); return; }
+  displayPanel.innerHTML = displayPanelMarkup();
+  displayPanel.showPopover();
+  const box = trigger.getBoundingClientRect();
+  const left = Math.max(8, Math.min(box.right - displayPanel.offsetWidth, window.innerWidth - displayPanel.offsetWidth - 8));
+  displayPanel.style.left = `${left}px`;
+  displayPanel.style.top = `${box.bottom + 6}px`;
+  // a click lands on the panel, not a ringed control
+  if (byKeyboard) displayPanel.querySelector("select, input")?.focus();
+  else { displayPanel.tabIndex = -1; displayPanel.focus({ preventScroll: true }); }
+}
+
+function changeDisplay(control) {
+  const name = control.dataset.display;
+  if (!name) return;
+  if (name === "sort") { state.trackerSort = control.value; syncTrackerUrl(); }
+  else if (name === "fold") saveTrackerDisplay({ fold: [...displayPanel.querySelectorAll('[data-display="fold"]:checked')].map((box) => box.value) });
+  else if (name === "foldEmpty") saveTrackerDisplay({ emptyLanes: !control.checked });
+  else if (name === "quietDays") saveTrackerDisplay({ quietDays: Number(control.value) });
+  else if (control.type === "checkbox") saveTrackerDisplay({ [name]: control.checked });
+  else saveTrackerDisplay({ [name]: control.value });
+  renderTracker();
+}
+
+// lanes fold from the board and the list alike
+function toggleFold(lane) {
+  const fold = trackerDisplay().fold;
+  saveTrackerDisplay({ fold: fold.includes(lane) ? fold.filter((item) => item !== lane) : [...fold, lane] });
+  renderTracker();
+}
+
+// --- calendar ---
+
+function calendarTitle() {
+  const days = weekDays(state.trackerWeek || Date.now());
+  return new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(days[3]);
+}
+
+// everything dated this week, overdue follow-ups land on today
+function calendarEvents(days) {
+  const first = days[0];
+  const end = new Date(days[6]);
+  end.setDate(end.getDate() + 1);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const inWeek = (date) => date >= first && date < end;
+  const dayKey = (date) => days.findIndex((day) => daysBetween(day, date) === 0);
+  const allDay = days.map(() => []);
+  const timed = days.map(() => []);
+  if (!state.calendarHidden.has("interview")) {
+    for (const interview of state.trackerData?.interviews || []) {
+      const start = new Date(interview.starts_at);
+      if (interview.cancelled_at || !inWeek(start)) continue;
+      timed[dayKey(start)].push({ start, end: interview.ends_at ? new Date(interview.ends_at) : null, interview });
+    }
+  }
+  if (!state.calendarHidden.has("reminder")) {
+    for (const reminder of state.trackerData?.reminders || []) {
+      const due = new Date(reminder.status === "snoozed" && reminder.snoozed_until ? reminder.snoozed_until : reminder.due_at);
+      const at = due < today ? today : due;
+      if (inWeek(at)) allDay[dayKey(at)].push({ kind: "reminder", reminder, overdue: due < today });
+    }
+  }
+  if (!state.calendarHidden.has("deadline")) {
+    for (const job of state.jobs) {
+      if (!["saved", "queued"].includes(job.status) || !job.deadline) continue;
+      const [year, month, date] = String(job.deadline).split("-").map(Number);
+      const at = new Date(year, month - 1, date);
+      if (inWeek(at)) allDay[dayKey(at)].push({ kind: "deadline", job });
+    }
+  }
+  return { allDay, timed };
+}
+
+function calendarChipMarkup(chip) {
+  if (chip.kind === "deadline") {
+    return `<a class="calendar-chip is-deadline interactive" href="${escapeHtml(jobHref(chip.job.dedupe_key))}" data-route title="${escapeHtml(`${chip.job.title}, ${chip.job.company}`)}">${icons.clock}<span>${escapeHtml(chip.job.company)} closes</span></a>`;
+  }
+  const reminder = chip.reminder;
+  return `<button class="calendar-chip interactive${chip.overdue ? " is-overdue" : ""}" type="button" data-reminder-id="${reminder.id}" data-calendar-reminder="${reminder.id}" data-menu-trigger${tintAttributes(reminder.company)} aria-haspopup="menu" aria-expanded="false" title="${escapeHtml(reminderTitle(reminder))}">${icons.alarm}<span>${escapeHtml(reminder.company)}</span></button>`;
+}
+
+function calendarEventMarkup(entry, now) {
+  const { interview } = entry.event;
+  const start = new Date(interview.starts_at);
+  const end = interview.ends_at ? new Date(interview.ends_at) : null;
+  const time = end ? clockRange(start, end) : clockTime(start);
+  const past = (end || start) < now;
+  const detail = firstLine(interview.notes) || interview.location;
+  return `<button class="calendar-event interactive${past ? " is-past" : ""}${entry.height < 40 ? " is-short" : ""}" type="button" data-interview-id="${interview.id}" data-menu-trigger aria-haspopup="menu" aria-expanded="false" data-top="${entry.top}" data-height="${entry.height}" data-column="${entry.column}" data-columns="${entry.columns}"${tintAttributes(interview.company)} aria-label="${escapeHtml(`${interview.company} interview, ${time}${detail ? `, ${detail}` : ""}`)}"><span class="event-title">${escapeHtml(interview.company)}${detail ? ` <span class="event-detail">${escapeHtml(detail)}</span>` : ""}</span><span class="event-time">${escapeHtml(time)}</span></button>`;
+}
+
+function calendarMarkup() {
+  const days = weekDays(state.trackerWeek || Date.now());
+  const now = new Date();
+  const { allDay, timed } = calendarEvents(days);
+  const range = hourRange(timed.flat().map((event) => ({ start: event.start, end: event.end })), { from: 8, to: 18 });
+  const todayIndex = days.findIndex((day) => daysBetween(day, now) === 0);
+  // a phone shows one day at a time under a strip of the week
+  const pick = state.calendarDay ?? Math.max(todayIndex, 0);
+  const picked = (index) => (index === pick ? " is-picked" : "");
+  const strip = days.map((day, index) => {
+    const busy = allDay[index].length + timed[index].length > 0;
+    return `<button class="strip-day interactive${index === todayIndex ? " is-today" : ""}" type="button" data-calendar-day="${index}" aria-pressed="${index === pick}" aria-label="${escapeHtml(new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" }).format(day))}"><span>${escapeHtml(new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(day))}</span><strong>${day.getDate()}</strong><span class="strip-dot${busy ? " is-busy" : ""}"></span></button>`;
+  }).join("");
+  const head = days.map((day, index) => `<div class="calendar-day-head${index === todayIndex ? " is-today" : ""}${index > 4 ? " is-weekend" : ""}"><span>${escapeHtml(new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(day))}</span><strong>${day.getDate()}</strong></div>`).join("");
+  warmTints([...allDay.flat().map((chip) => chip.kind === "deadline" ? chip.job.company : chip.reminder.company), ...timed.flat().map((event) => event.interview.company)]);
+  const crowded = allDay.some((list) => list.length > 3);
+  const open = crowded && state.calendarAllDayOpen;
+  const chips = allDay.map((list, index) => {
+    const shown = crowded && !open && list.length > 3 ? list.slice(0, 2) : list;
+    const more = shown.length < list.length ? `<button class="calendar-more interactive" type="button" data-calendar-more aria-expanded="false">${new Intl.NumberFormat().format(list.length - shown.length)} more</button>` : "";
+    return `<div class="calendar-all-day-cell${index > 4 ? " is-weekend" : ""}${picked(index)}">${shown.map(calendarChipMarkup).join("")}${more}</div>`;
+  }).join("");
+  const fold = open ? `<button class="calendar-fold icon-button interactive" type="button" data-calendar-more aria-expanded="true" aria-label="Show fewer" title="Show fewer">${icons.chevronDown}</button>` : "";
+  const hours = Array.from({ length: range.to - range.from - 1 }, (_, index) => {
+    const hour = range.from + index + 1;
+    const label = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).format(new Date(2000, 0, 1, hour));
+    return `<span class="calendar-hour" data-top="${(index + 1) * 60}">${escapeHtml(label)}</span>`;
+  }).join("");
+  const minutes = (now.getHours() - range.from) * 60 + now.getMinutes();
+  const nowLine = todayIndex >= 0 && minutes >= 0 && minutes <= (range.to - range.from) * 60;
+  const columns = timed.map((events, index) => `<div class="calendar-column${index > 4 ? " is-weekend" : ""}${index === todayIndex ? " is-today" : ""}${picked(index)}">${layoutDay(events, { from: range.from }).map((entry) => calendarEventMarkup(entry, now)).join("")}${index === todayIndex && nowLine ? `<span class="now-line" data-top="${minutes}" aria-hidden="true"></span>` : ""}</div>`).join("");
+  const badge = nowLine ? `<span class="now-badge" data-top="${minutes}" aria-hidden="true">${escapeHtml(clockTime(now).replace(/\s?[AP]M$/i, ""))}</span>` : "";
+  return `<div class="tracker-calendar" aria-labelledby="calendar-title">
+    <div class="calendar-strip" role="group" aria-label="Day">${strip}</div>
+    <div class="calendar-head"><span class="calendar-gutter"></span>${head}</div>
+    <div class="calendar-all-day"><span class="calendar-gutter"><span class="visually-hidden">All day</span>${fold}</span>${chips}</div>
+    <div class="calendar-grid" data-hours="${range.to - range.from}"><div class="calendar-gutter">${hours}${badge}</div>${columns}</div>
+  </div>`;
+}
+
+// csp keeps positions out of the markup
+function placeCalendar() {
+  for (const node of routeView.querySelectorAll(".tracker-calendar [data-top]")) {
+    node.style.setProperty("--top", `${(Number(node.dataset.top) / 60) * HOUR}px`);
+    if (node.dataset.height) node.style.setProperty("--height", `${(Number(node.dataset.height) / 60) * HOUR}px`);
+    if (node.dataset.columns) {
+      node.style.setProperty("--column", node.dataset.column);
+      node.style.setProperty("--columns", node.dataset.columns);
+    }
+  }
+  const grid = routeView.querySelector(".calendar-grid");
+  grid?.style.setProperty("--grid-height", `${Number(grid.dataset.hours) * HOUR}px`);
+}
+
+let calendarClock = 0;
+
+function tickCalendar() {
+  clearInterval(calendarClock);
+  calendarClock = 0;
+  if (routeRoot() !== "tracker" || state.trackerView !== "calendar") return;
+  calendarClock = setInterval(() => {
+    if (routeRoot() !== "tracker" || state.trackerView !== "calendar") { clearInterval(calendarClock); calendarClock = 0; return; }
+    if (!routeView.contains(document.activeElement) || document.activeElement === routeView) renderTracker();
+  }, 60000);
+}
+
+function stepCalendar(step) {
+  const anchor = new Date(state.trackerWeek || Date.now());
+  if (step) anchor.setDate(anchor.getDate() + step * 7);
+  state.trackerWeek = step ? anchor.getTime() : null;
+  if (!step) state.calendarDay = null;
+  renderTracker();
+}
+
+// --- page ---
+
+function trackerEmptyMarkup(applications) {
+  if (!state.trackerData.applications.length) {
+    return clearStateMarkup("No applications yet", "Mark a job applied and it shows up here.", `<a class="secondary-button interactive" href="/queue" data-route>${icons.queue}Open Queue</a>`);
+  }
+  if (!applications.length) {
+    return clearStateMarkup("Nothing matches", "", '<button class="secondary-button interactive" type="button" data-tracker-clear>Clear filters</button>');
+  }
+  return "";
+}
 
 function trackerMarkup() {
-  const all = state.trackerData?.applications || [];
-  const applications = trackerApplications();
-  const statuses = ["all", "applying", "applied", "interviewing", "offer", "rejected"];
-  return `<section class="tracker-page" aria-labelledby="tracker-title"><header class="tracker-heading"><div><h1 id="tracker-title" tabindex="-1">Application tracker</h1><p>Keep the next action visible, then learn from the outcome.</p></div><div class="view-switch" aria-label="Tracker view">${[["table", "Table"], ["board", "Board"], ["calibration", "Calibration"]].map(([value, label]) => `<button class="interactive" type="button" data-tracker-view="${value}" aria-pressed="${state.trackerView === value}">${label}</button>`).join("")}</div></header>${trackerInsights(all)}${interviewsMarkup(all)}<section class="tracker-section applications-section" aria-labelledby="applications-title"><div class="section-heading"><div><h2 id="applications-title">Applications</h2><p>${applications.length} ${applications.length === 1 ? "application" : "applications"} in this view.</p></div><button class="outlined-button interactive" type="button" data-export-tracker>Export CSV</button></div><div class="tracker-tools"><label>${icons.search}<input id="tracker-search" type="search" placeholder="Search applications" value="${escapeHtml(state.trackerQuery)}" aria-label="Search applications"></label><label><span class="visually-hidden">Filter by status</span><select id="tracker-status">${statuses.map((status) => `<option value="${status}" ${state.trackerStatus === status ? "selected" : ""}>${status === "all" ? "All statuses" : statusLabel(status)}</option>`).join("")}</select></label><label><span class="visually-hidden">Sort applications</span><select id="tracker-sort">${trackerSorts.map(([value, label]) => `<option value="${value}" ${state.trackerSort === value ? "selected" : ""}>${label}</option>`).join("")}</select></label></div>${state.trackerView === "board" ? trackerBoardMarkup(applications) : state.trackerView === "calibration" ? calibrationMarkup(applications) : trackerTableMarkup(applications)}</section></section>`;
+  const view = state.trackerView;
+  const applications = view === "calendar" ? [] : trackerApplications();
+  const empty = view === "calendar" ? "" : trackerEmptyMarkup(applications);
+  const body = view === "calendar" ? calendarMarkup() : empty || (view === "board" ? trackerBoardMarkup(applications) : trackerListMarkup(applications));
+  const agenda = view === "list" ? agendaMarkup() : "";
+  return `<section class="tracker-page" data-view="${view}" aria-labelledby="tracker-title"><h1 class="visually-hidden" id="tracker-title" tabindex="-1">Tracker</h1><div class="tracker-main">${trackerToolbarMarkup()}${body}</div>${agenda}</section>`;
+}
+
+// controls that survive a rerender
+const TRACKER_FOCUS = ["data-calendar-day", "data-calendar-more", "data-tracker-view", "data-tracker-fold", "data-tracker-week", "data-tracker-stack", "data-reminder-snooze", "data-calendar-step", "data-calendar-reminder", "data-interview-id"];
+
+function heldTrackerFocus() {
+  const active = document.activeElement;
+  if (!active || active === routeView || !routeView.contains(active)) return "";
+  if (active.id) return `#${CSS.escape(active.id)}`;
+  for (const name of ["data-tracker-filter", "data-tracker-sort-menu", "data-tracker-display", "data-tracker-search", "data-calendar-today", "data-agenda-add", "data-export-tracker"]) {
+    if (active.hasAttribute(name)) return `[${name}]`;
+  }
+  const name = TRACKER_FOCUS.find((attr) => active.hasAttribute(attr));
+  return name ? `${active.tagName.toLowerCase()}[${name}="${CSS.escape(active.getAttribute(name))}"]` : "";
 }
 
 function renderTracker({ focus = false } = {}) {
@@ -1600,12 +2417,267 @@ function renderTracker({ focus = false } = {}) {
     // status saves rerender the board
     const held = document.activeElement?.closest?.(".board-card[data-tracker-key]") && document.activeElement.matches(".board-drag-handle") ? document.activeElement.closest(".board-card").dataset.trackerKey : "";
     const box = heldRowSelect();
+    const kept = heldTrackerFocus();
+    const scroller = routeView.querySelector(".tracker-board");
+    const scrollLeft = scroller?.scrollLeft || 0;
     routeView.innerHTML = trackerMarkup();
+    routeView.querySelector(".tracker-board")?.scrollTo({ left: scrollLeft });
+    if (state.trackerView === "calendar") placeCalendar();
     if (held && !focus) document.querySelector(`.board-card[data-tracker-key="${CSS.escape(held)}"] .board-drag-handle`)?.focus({ preventScroll: true });
+    else if (kept && !focus && !box) {
+      const node = routeView.querySelector(kept);
+      if (node) { node.focus({ preventScroll: true }); if (node.id === "tracker-search") node.setSelectionRange(node.value.length, node.value.length); }
+    }
     syncRowSelection("tracker");
     if (box && !focus) focusRowSelect("tracker", box);
   }
+  tickCalendar();
   if (focus) document.querySelector("#tracker-title, .error-state h1")?.focus({ preventScroll: true });
+}
+
+// --- reminders ---
+
+function reminderById(id) {
+  return state.trackerData?.reminders?.find((item) => String(item.id) === String(id)) || null;
+}
+
+function reminderTitle(reminder) {
+  if (reminder.kind === "follow_up") return `Follow up with ${reminder.company}`;
+  return firstLine(reminder.note) || `Check in with ${reminder.company}`;
+}
+
+function reminderNoun(reminder) {
+  return reminder.kind === "follow_up" ? "Follow-up" : "Reminder";
+}
+
+// done ones leave the agenda but stay reopenable
+function placeReminder(reminder) {
+  const data = state.trackerData;
+  if (!data) return;
+  data.reminders = (data.reminders || []).filter((item) => item.id !== reminder.id);
+  data.done_reminders = (data.done_reminders || []).filter((item) => item.id !== reminder.id);
+  if (reminder.status === "done") data.done_reminders.unshift(reminder);
+  else data.reminders.push(reminder);
+  const at = (item) => new Date(item.status === "snoozed" && item.snoozed_until ? item.snoozed_until : item.due_at);
+  data.reminders.sort((left, right) => at(left) - at(right) || left.id - right.id);
+}
+
+function dropReminder(id) {
+  const data = state.trackerData;
+  if (!data) return;
+  data.reminders = (data.reminders || []).filter((item) => item.id !== id);
+  data.done_reminders = (data.done_reminders || []).filter((item) => item.id !== id);
+}
+
+function remindersChanged() {
+  updateNotifications();
+  if (routeRoot() === "tracker") renderTracker();
+  trackerWriteLanded();
+}
+
+async function writeReminder(reminder, payload) {
+  const response = await secureWrite(`/api/v1/reminders/${reminder.id}`, { method: "PUT", headers: jsonHeaders, body: JSON.stringify({ ...payload, expected_revision: reminder.revision }) });
+  const body = await response.json().catch(() => ({}));
+  // show what the other tab saved
+  if (response.status === 409 && body.reminder) { placeReminder(body.reminder); remindersChanged(); throw new Error("It changed in another tab, so it now shows that version."); }
+  if (response.status === 404) { dropReminder(reminder.id); remindersChanged(); throw new Error("Already deleted in another tab."); }
+  if (!response.ok) throw new Error(body.error || "Couldn't update the follow-up. Retry shortly.");
+  return body;
+}
+
+async function changeReminder(reminder, payload, message, undoPayload, undone) {
+  let body;
+  try { body = await writeReminder(reminder, payload); }
+  catch (error) { if (routeRoot() === "tracker") renderTracker(); showSnackbar(error.message); return error.message; }
+  placeReminder(body.reminder);
+  remindersChanged();
+  offerUndoSnackbar(message, [`reminder:${reminder.id}`], async () => {
+    try {
+      const back = await writeReminder(body.reminder, undoPayload(body.previous));
+      placeReminder(back.reminder);
+      remindersChanged();
+      showSnackbar(undone);
+    } catch (error) { showSnackbar(`Couldn't undo. ${error.message}`); }
+  }, { latest: `reminder:${reminder.id}` });
+  return "";
+}
+
+async function completeReminder(id) {
+  const reminder = reminderById(id);
+  const node = document.querySelector(`.agenda-item[data-reminder-id="${CSS.escape(String(id))}"]`);
+  if (!reminder || node?.classList.contains("is-done")) return;
+  node?.classList.add("is-done");
+  // the tick lands before the row goes
+  await new Promise((resolve) => setTimeout(resolve, document.documentElement.dataset.motion === "reduce" ? 0 : 240));
+  const noun = reminderNoun(reminder);
+  const error = await changeReminder(reminder, { action: "done" }, `${noun} done.`, () => ({ action: "reopen" }), `${noun} reopened.`);
+  if (error) node?.classList.remove("is-done");
+  else document.querySelector(".agenda-item:not(.is-done) .agenda-check, #agenda-title")?.focus({ preventScroll: true });
+}
+
+function snoozeReminder(reminder, until) {
+  const noun = reminderNoun(reminder);
+  return changeReminder(reminder, { action: "snooze", until: until.toISOString() }, `${noun} snoozed until ${timeHint(until)}.`,
+    (previous) => previous.status === "snoozed" && previous.snoozed_until ? { action: "snooze", until: previous.snoozed_until } : { action: "unsnooze" },
+    "Snooze undone.");
+}
+
+function pickDate({ title, submit, value, save }) {
+  openEditor({
+    title, submit, always: true,
+    fields: [{ name: "at", label: "Date and time", type: "datetime-local", value: toLocalInput(value.toISOString()), required: true }],
+    async save() {
+      const at = fromLocalInput(editForm.elements.at.value);
+      if (!at) return "Enter a valid date and time.";
+      if (new Date(at) <= new Date()) return "Pick a time that hasn't passed.";
+      return save(new Date(at));
+    },
+  });
+}
+
+function snoozeItems(reminder) {
+  const items = snoozeTimes().map((time) => ({ label: time.label, hint: timeHint(time.at), run: () => snoozeReminder(reminder, time.at) }));
+  items.push({ label: "Pick a date…", divider: true, run: () => pickDate({ title: `Snooze ${reminderNoun(reminder).toLowerCase()}`, submit: "Snooze", value: snoozeTimes().find((time) => time.id === "tomorrow").at, save: (at) => snoozeReminder(reminder, at) }) });
+  if (reminder.status === "snoozed") {
+    items.push({ label: "Unsnooze", divider: true, run: () => changeReminder(reminder, { action: "unsnooze" }, `${reminderNoun(reminder)} unsnoozed.`, (previous) => ({ action: "snooze", until: previous.snoozed_until }), "Snoozed again.") });
+  }
+  return items;
+}
+
+function openSnoozeMenu(reminder) {
+  const anchor = document.querySelector(`[data-reminder-snooze="${reminder.id}"], [data-calendar-reminder="${reminder.id}"]`);
+  if (anchor) toggleMenu(anchor, snoozeItems(reminder), { label: "Snooze" });
+}
+
+async function createReminder(key, due, note = "") {
+  const response = await secureWrite("/api/v1/reminders", { method: "POST", headers: jsonHeaders, body: JSON.stringify({ dedupe_key: key, due_at: due.toISOString(), note }) });
+  noticeHidden(response);
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || "Couldn't add the reminder.");
+  placeReminder(body.reminder);
+  return body.reminder;
+}
+
+async function removeReminder(reminder) {
+  const response = await secureWrite(`/api/v1/reminders/${reminder.id}`, { method: "DELETE", headers: { Accept: "application/json" } });
+  if (!response.ok && response.status !== 404) throw new Error((await response.json().catch(() => ({}))).error || "Couldn't delete the reminder.");
+  dropReminder(reminder.id);
+}
+
+// undo deletes what was just added
+async function addReminders(keys, due, note = "") {
+  const settled = await Promise.allSettled(keys.map((key) => createReminder(key, due, note)));
+  const added = settled.filter((result) => result.status === "fulfilled").map((result) => result.value);
+  const failed = settled.find((result) => result.status === "rejected");
+  remindersChanged();
+  if (!added.length) return failed?.reason?.message || "Couldn't add the reminder.";
+  const what = added.length === 1 ? "Reminder" : `${new Intl.NumberFormat().format(added.length)} reminders`;
+  const missed = failed ? ` ${new Intl.NumberFormat().format(keys.length - added.length)} couldn't be added.` : "";
+  offerUndoSnackbar(`${what} set for ${timeHint(due)}.${missed}`, added.map((item) => `reminder:${item.id}`), async () => {
+    const results = await Promise.allSettled(added.map(removeReminder));
+    remindersChanged();
+    showSnackbar(results.some((result) => result.status === "rejected") ? "Couldn't undo every reminder." : `${what} removed.`);
+  });
+  return "";
+}
+
+function remindMe(keys, { focusBack = null } = {}) {
+  const job = keys.length === 1 ? trackedJob(keys[0]) : null;
+  openEditor({
+    title: job ? `Remind me about ${job.company}` : `Remind me about ${countLabel(keys.length, "application")}`,
+    submit: "Add reminder", always: true, focusBack,
+    fields: [
+      { name: "due_at", label: "When", type: "datetime-local", value: toLocalInput(snoozeTimes().find((time) => time.id === "tomorrow").at.toISOString()), required: true },
+      { name: "note", label: "Note", optional: true, maxlength: 500, value: "" },
+    ],
+    save() {
+      const due = fromLocalInput(editForm.elements.due_at.value);
+      if (!due) return Promise.resolve("Enter a valid date and time.");
+      return addReminders(keys, new Date(due), editForm.elements.note.value.trim());
+    },
+  });
+}
+
+function followUpItems(keys) {
+  const items = snoozeTimes().map((time) => ({ label: time.label, hint: timeHint(time.at), run: () => addReminders(keys, time.at).then((error) => { if (error) showSnackbar(error); }) }));
+  items.push({ label: "Pick a date…", divider: true, run: () => remindMe(keys) });
+  return items;
+}
+
+async function deleteReminder(reminder) {
+  try { await removeReminder(reminder); }
+  catch (error) { showSnackbar(error.message); return; }
+  remindersChanged();
+  offerUndoSnackbar("Reminder deleted.", [`reminder:${reminder.id}`], async () => {
+    try {
+      const due = new Date(reminder.status === "snoozed" && reminder.snoozed_until ? reminder.snoozed_until : reminder.due_at);
+      await createReminder(reminder.dedupe_key, due, reminder.note || "");
+      remindersChanged();
+      showSnackbar("Reminder restored.");
+    } catch (error) { showSnackbar(`Couldn't undo. ${error.message}`); }
+  });
+}
+
+// --- interviews ---
+
+async function createInterview(payload) {
+  try {
+    const response = await secureWrite("/api/v1/interviews", { method: "POST", headers: jsonHeaders, body: JSON.stringify(payload) });
+    noticeHidden(response);
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || "The interview could not be saved.");
+    const list = state.trackerData?.interviews;
+    if (list) { list.push(body.interview); list.sort((left, right) => new Date(left.starts_at) - new Date(right.starts_at)); }
+    remindersChanged();
+    offerUndoSnackbar("Interview added.", [`interview:${body.interview.id}`], () => deleteInterview(body.interview, { confirmed: true }));
+    return "";
+  } catch (error) { return error instanceof Error ? error.message : "The interview could not be saved."; }
+}
+
+function addInterview(key = "", { focusBack = null } = {}) {
+  const job = key ? trackedJob(key) : null;
+  const choices = (state.trackerData?.applications || []).map((item) => [item.dedupe_key, `${item.company}, ${item.title}`]);
+  openEditor({
+    title: job ? `Add ${job.company} interview` : "Add interview",
+    submit: "Add interview", always: true, focusBack,
+    fields: [
+      ...(job ? [] : [{ name: "dedupe_key", label: "Application", options: [["", "Choose application"], ...choices], required: true, value: "" }]),
+      { name: "starts_at", label: "Starts", type: "datetime-local", value: "", required: true },
+      { name: "ends_at", label: "Ends", type: "datetime-local", value: "", optional: true },
+      { name: "location", label: "Location", value: "", optional: true, maxlength: 500 },
+      { name: "notes", label: "Notes", value: "", optional: true, rows: 3, maxlength: 20000 },
+    ],
+    save() {
+      const form = editForm.elements;
+      const starts = fromLocalInput(form.starts_at.value);
+      const ends = fromLocalInput(form.ends_at.value);
+      if (!starts || ends === undefined) return Promise.resolve("Enter a valid interview date and time.");
+      if (ends && new Date(ends) <= new Date(starts)) return Promise.resolve("The end has to come after the start.");
+      return createInterview({ dedupe_key: key || form.dedupe_key.value, starts_at: starts, ends_at: ends, location: form.location.value, notes: form.notes.value });
+    },
+  });
+}
+
+function agendaAddItems() {
+  return [
+    { label: "Add interview…", run: () => addInterview() },
+    { label: "Add reminder…", run: () => {
+      const choices = (state.trackerData?.applications || []).map((item) => [item.dedupe_key, `${item.company}, ${item.title}`]);
+      openEditor({
+        title: "Add reminder", submit: "Add reminder", always: true,
+        fields: [
+          { name: "dedupe_key", label: "Application", options: [["", "Choose application"], ...choices], required: true, value: "" },
+          { name: "due_at", label: "When", type: "datetime-local", value: toLocalInput(snoozeTimes().find((time) => time.id === "tomorrow").at.toISOString()), required: true },
+          { name: "note", label: "Note", optional: true, maxlength: 500, value: "" },
+        ],
+        save() {
+          const due = fromLocalInput(editForm.elements.due_at.value);
+          if (!due) return Promise.resolve("Enter a valid date and time.");
+          return addReminders([editForm.elements.dedupe_key.value], new Date(due), editForm.elements.note.value.trim());
+        },
+      });
+    } },
+  ];
 }
 
 const trackerLoads = createLoadGate();
@@ -1646,30 +2718,109 @@ async function loadTrackerData({ background = false } = {}) {
   }
   if (trackerLoads.current(generation)) {
     state.trackerLoading = false; state.trackerShowLoader = false;
-    updateTodayStrip();
+    updateNotifications();
     if (routeRoot() === "tracker") renderTracker();
     else if (routeRoot() === "inbox" && state.loaded) renderInbox();
+    else if (routeRoot() === "companies") refreshCompanyTimeline();
   }
 }
 
-function updateTodayStrip() {
-  const today = document.querySelector("#today-strip");
-  const now = new Date();
-  const week = new Date(now.getTime() + 7 * 86400000);
-  const deadlines = state.jobs.filter((job) => {
-    const date = job.deadline ? new Date(`${job.deadline}T23:59:59`) : null;
-    return date && date >= now && date <= week;
-  }).length;
-  const interviews = (state.trackerData?.interviews || []).filter((item) => {
-    const date = new Date(item.starts_at); return !item.cancelled_at && date >= now && date <= week;
-  }).length;
-  const items = [
-    deadlines ? `${deadlines} ${deadlines === 1 ? "deadline" : "deadlines"} this week` : "",
-    interviews ? `${interviews} upcoming ${interviews === 1 ? "interview" : "interviews"}` : "",
-  ].filter(Boolean);
-  today.hidden = !items.length;
-  today.innerHTML = items.length ? `<strong>Today</strong>${items.map((item) => `<a href="/tracker" data-route>${escapeHtml(item)}</a>`).join("")}` : "";
+const NOTIFICATIONS_READ_KEY = "jobseer.notificationsReadAt";
+const notificationIcons = {
+  match: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7Z"/></svg>',
+  deadline: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  follow_up: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 12a8.5 8.5 0 1 1-3-6.5"/><path d="M20.5 4v4.5H16"/></svg>',
+  interview: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M8 3v4m8-4v4M3.5 10.5h17"/></svg>',
+};
+
+function notificationItems() {
+  const items = buildNotifications({ jobs: state.jobs, tracker: state.trackerData, lastVisit: state.lastVisit, readAt: Number(localStorage.getItem(NOTIFICATIONS_READ_KEY)) || 0 });
+  return filterAlerts(items, readAlerts(storedValue(ALERTS_KEY)));
 }
+
+function updateNotifications() {
+  const items = notificationItems();
+  const unread = items.filter((item) => item.unread).length;
+  bellTrigger.querySelector(".bell-dot").hidden = !unread;
+  bellTrigger.setAttribute("aria-label", unread ? `Notifications, ${unread} unread` : "Notifications");
+  if (!notificationsPanel.matches(":popover-open")) return;
+  const now = Date.now();
+  notificationsPanel.querySelector("[data-notifications-read]").hidden = !unread;
+  notificationsPanel.querySelector("#notifications-unread").textContent = unread ? `${unread} unread` : "";
+  notificationsPanel.querySelector("#notification-list").innerHTML = items.length
+    ? items.map((item) => `<a class="notification-row${item.unread ? " is-unread" : ""}" href="${escapeHtml(item.kind === "follow_up" || item.kind === "interview" ? "/tracker" : jobHref(item.key))}" data-route data-notification="${escapeHtml(item.id)}"><span class="notification-icon" data-kind="${item.kind}">${notificationIcons[item.kind]}</span><span class="notification-copy"><strong>${escapeHtml(item.title)}</strong><span>${escapeHtml(item.detail || "")}</span></span><time>${escapeHtml(agoShort(item.at, now))}</time></a>`).join("")
+    : '<p class="notification-empty">Nothing needs you right now.</p>';
+}
+
+function placeNotifications() {
+  const bell = bellTrigger.getBoundingClientRect();
+  notificationsPanel.style.top = `${Math.round(bell.bottom + 8)}px`;
+  notificationsPanel.style.right = `${Math.max(8, Math.round(window.innerWidth - bell.right))}px`;
+}
+
+notificationsPanel.addEventListener("beforetoggle", (event) => {
+  if (event.newState !== "open") return;
+  placeNotifications();
+});
+notificationsPanel.addEventListener("toggle", (event) => {
+  if (event.newState === "open") updateNotifications();
+});
+notificationsPanel.addEventListener("click", (event) => {
+  if (event.target.closest("[data-notifications-read]")) {
+    localStorage.setItem(NOTIFICATIONS_READ_KEY, String(Date.now()));
+    updateNotifications();
+    bellTrigger.focus();
+    return;
+  }
+  if (event.target.closest("[data-notification]")) notificationsPanel.hidePopover();
+});
+
+// the panel-colored tab slides between items
+function placeNavHighlight() {
+  const highlight = document.querySelector(".nav-highlight");
+  const current = document.querySelector('.nav-item[aria-current="page"]');
+  if (!highlight) return;
+  highlight.hidden = !current || current.offsetParent === null;
+  if (highlight.hidden) return;
+  highlight.style.transform = `translateY(${current.offsetTop}px)`;
+  highlight.style.height = `${current.offsetHeight}px`;
+  // the first placement should not travel
+  requestAnimationFrame(() => { highlight.dataset.ready = "true"; });
+}
+
+let queueCountHeld = 0;
+
+function updateQueueCount() {
+  const badge = document.querySelector("#queue-count");
+  if (!badge || queueCountHeld) return;
+  const queued = state.jobs.filter((job) => job.status === "queued").length;
+  badge.hidden = !queued;
+  badge.textContent = queued ? new Intl.NumberFormat().format(queued) : "";
+  badge.closest(".nav-item").setAttribute("aria-label", queued ? `Queue, ${countLabel(queued, "job")}` : "Queue");
+}
+
+const SIDEBAR_KEY = "jobseer-sidebar";
+// mid-size windows get the rail, phones the tab bar; only wide windows remember
+const railQuery = matchMedia("(min-width: 600px) and (max-width: 999px)");
+const phoneQuery = matchMedia("(max-width: 599px)");
+
+function setSidebar(collapsed, { save = true } = {}) {
+  document.documentElement.dataset.sidebar = collapsed ? "collapsed" : "open";
+  if (save && !railQuery.matches && !phoneQuery.matches) localStorage.setItem(SIDEBAR_KEY, collapsed ? "collapsed" : "open");
+  const toggle = document.querySelector("[data-sidebar-toggle]");
+  toggle?.setAttribute("aria-expanded", String(!collapsed));
+  toggle?.setAttribute("aria-label", collapsed ? "Expand sidebar" : "Collapse sidebar");
+  placeNavHighlight();
+}
+
+function placeSidebar() {
+  setSidebar(!phoneQuery.matches && (railQuery.matches || localStorage.getItem(SIDEBAR_KEY) === "collapsed"), { save: false });
+}
+
+placeSidebar();
+railQuery.addEventListener("change", placeSidebar);
+phoneQuery.addEventListener("change", placeSidebar);
+document.querySelector("[data-sidebar-toggle]")?.addEventListener("click", () => setSidebar(document.documentElement.dataset.sidebar !== "collapsed"));
 
 function companyNameFromRoute() {
   const parts = window.location.pathname.split("/").filter(Boolean);
@@ -1691,35 +2842,105 @@ function parseCompaniesUrl() {
   const params = new URLSearchParams(window.location.search);
   state.companyQuery = params.get("q") || "";
   state.companyShow = companyFilter(params.get("show"));
+  state.companySort = companySort(params.get("sort"));
 }
 
 function syncCompaniesUrl() {
   const params = new URLSearchParams();
   if (state.companyQuery) params.set("q", state.companyQuery);
   if (state.companyShow !== "all") params.set("show", state.companyShow);
+  if (state.companySort !== "standing") params.set("sort", state.companySort);
   history.replaceState(history.state, "", `/companies${params.size ? `?${params}` : ""}`);
 }
 
+// tabs for the usual views, the filter menu for the rest
+const COMPANY_TABS = [["all", "All companies", "companies"], ["applied", "With applications", "send"], ["hidden", "Hidden", "eyeOff"]];
+const COMPANY_NARROW = ["contacts", "manual"];
+const standingIcons = { ...laneIcons, queued: "queue", saved: "bookmark" };
+
+function standingPillMarkup(job) {
+  if (!job) return "";
+  const lane = job.status === "applied" ? trackerLane(job) : job.status;
+  return `<span class="standing-pill" data-lane="${escapeHtml(lane)}">${icons[standingIcons[lane]] || ""}<span>${escapeHtml(LANE_LABELS[lane] || statusLabel(lane))}</span></span>`;
+}
+
 function companyCardMarkup(company) {
-  const postings = company.postings.length;
-  const applications = company.applications.length;
-  return `<article class="company-card${company.hidden ? " is-hidden" : ""}" data-company-key="${escapeHtml(company.key)}">${companyLogoMarkup(company.name, "company-monogram")}<div><h2><a class="company-card-link" href="/companies/${encodeURIComponent(company.name)}" data-route>${escapeHtml(company.name)}</a></h2><p>${postings} ${postings === 1 ? "posting" : "postings"} · ${applications} ${applications === 1 ? "application" : "applications"}</p>${company.connections_count ? `<span>${countLabel(company.connections_count, "connection")}</span>` : ""}${company.hidden ? "<span>Hidden from Companies</span>" : ""}</div>${moreButtonMarkup(company.name)}</article>`;
+  const lead = standingJob(company);
+  const open = openRoles(company);
+  const role = lead || open[0];
+  const people = company.contacts_count || 0;
+  const number = new Intl.NumberFormat();
+  const badge = company.hidden ? `<span class="standing-pill" data-lane="hidden">${icons.eyeOff}<span>Hidden</span></span>` : standingPillMarkup(lead);
+  const met = people ? `<span>${icons.users}${number.format(people)}<span class="visually-hidden"> ${people === 1 ? "person" : "people"} you know</span></span>` : "";
+  return `<article class="company-card${company.hidden ? " is-hidden" : ""}" data-company-key="${escapeHtml(company.key)}"><div class="company-card-top">${companyLogoMarkup(company.name, "company-monogram")}${badge}${moreButtonMarkup(company.name)}</div><h2 class="company-card-name"><a class="company-card-link company-name" href="/companies/${encodeURIComponent(company.name)}" data-route${tintAttributes(company.name)}>${escapeHtml(company.name)}</a></h2><p class="company-card-role">${role ? escapeHtml(role.title) : ""}</p><p class="company-card-foot">${open.length ? `<span>${icons.inbox}${number.format(open.length)} open</span>` : ""}${met}</p></article>`;
+}
+
+function shownCompanies(all, show = state.companyShow) {
+  return filterCompanies(all, { query: state.companyQuery, show });
 }
 
 function companyResultsMarkup(all) {
-  const companies = filterCompanies(all, { query: state.companyQuery, show: state.companyShow });
+  const companies = sortCompanies(shownCompanies(all), state.companySort);
   if (companies.length) return `<div class="company-grid">${companies.map(companyCardMarkup).join("")}</div>`;
   const query = state.companyQuery.trim();
   const shown = COMPANY_FILTERS.find(([value]) => value === state.companyShow)[1];
   const title = query ? `No results for “${escapeHtml(query)}”` : state.companyShow === "hidden" ? "No hidden companies." : `No companies match “${escapeHtml(shown)}”.`;
-  return `<div class="empty-state"><h2>${title}</h2><p>${query && state.companyShow !== "all" ? `Only ${escapeHtml(shown.toLowerCase())} are searched.` : "Try another name or filter."}</p><button class="tonal-button interactive" type="button" data-clear-company-filters>Clear filters</button></div>`;
+  const detail = query && state.companyShow !== "all" ? `Only ${escapeHtml(shown.toLowerCase())} are searched.` : "";
+  return clearStateMarkup(title, detail, '<button class="secondary-button interactive" type="button" data-clear-company-filters>Clear filters</button>');
 }
 
+function companyTabsMarkup(all) {
+  const number = new Intl.NumberFormat();
+  const active = COMPANY_NARROW.includes(state.companyShow) ? "all" : state.companyShow;
+  return COMPANY_TABS.map(([value, label, icon]) => `<button class="view-tab company-tab interactive" type="button" data-company-show="${value}" aria-pressed="${active === value}" title="${label}"><span class="visually-hidden">${label}, </span>${icons[icon]}<span class="tab-count" data-company-tally="${value}">${number.format(shownCompanies(all, value).length)}</span></button>`).join("");
+}
+
+function companyToolbarMarkup(all) {
+  const searching = state.companySearchOpen || Boolean(state.companyQuery);
+  const narrowed = COMPANY_NARROW.includes(state.companyShow);
+  const tool = (attr, icon, label, extra = "") => `<button class="icon-button interactive" type="button" ${attr} aria-label="${label}" title="${label}"${extra}>${icons[icon]}</button>`;
+  const menu = ' aria-haspopup="menu" aria-expanded="false"';
+  const search = searching ? `<label class="tracker-search"><input id="company-search" type="search" placeholder="Search companies" value="${escapeHtml(state.companyQuery)}" aria-label="Search companies" aria-describedby="company-count" autocomplete="off"></label>` : "";
+  const filter = narrowed ? `Filter, ${COMPANY_FILTERS.find(([value]) => value === state.companyShow)[1]}` : "Filter";
+  return `<div class="tracker-bar company-bar"><div class="view-tabs company-tabs" role="group" aria-label="Show">${companyTabsMarkup(all)}</div>${search}<div class="tracker-tools">${tool("data-company-search", "search", "Search", ` aria-pressed="${searching}"`)}${tool(`data-company-filter${narrowed ? ' data-on=""' : ""}`, "filter", filter, menu)}${tool("data-company-sort", "sort", "Sort", menu)}${tool("data-company-more", "more", "More", menu)}</div></div>`;
+}
+
+function companyFilterItems() {
+  return COMPANY_FILTERS.filter(([value]) => COMPANY_NARROW.includes(value)).map(([value, label]) => ({
+    label, checked: state.companyShow === value,
+    run: () => showCompanies(state.companyShow === value ? "all" : value),
+  }));
+}
+
+function companySortItems() {
+  return COMPANY_SORTS.map(([value, label]) => ({
+    label, checked: state.companySort === value,
+    run: () => { state.companySort = value; syncCompaniesUrl(); renderCompanyResults(); },
+  }));
+}
+
+function companyMoreItems() {
+  const items = [
+    { label: "Add company…", icon: icons.plus, run: () => addCompany(document.querySelector("[data-company-more]")) },
+    { label: "Import LinkedIn connections…", icon: icons.userPlus, run: () => document.querySelector("#linkedin-csv")?.click() },
+  ];
+  // narrow bars fold the sort button in here
+  if (document.querySelector("[data-company-sort]")?.getClientRects().length) return items;
+  return [...items, ...companySortItems().map((item, index) => ({ ...item, label: `Sort by ${item.label.toLowerCase()}`, divider: index === 0 }))];
+}
+
+function showCompanies(show) {
+  state.companyShow = companyFilter(show);
+  syncCompaniesUrl();
+  renderCompanies();
+}
+
+const LINKEDIN_INPUT = '<input id="linkedin-csv" type="file" accept=".csv,text/csv" hidden>';
+
 function companyListMarkup(companies) {
-  const add = '<button class="tonal-button interactive" type="button" data-add-company>Add company</button>';
-  if (!companies.length) return `<div class="empty-state"><h2>No companies yet.</h2><p>Companies appear after the scout finds a posting, or add one yourself.</p>${add}</div>`;
-  const visible = filterCompanies(companies, { query: state.companyQuery, show: state.companyShow }).length;
-  return `<section class="companies-page" aria-labelledby="companies-title"><header class="companies-heading"><div><h1 id="companies-title" tabindex="-1">Companies</h1><p>Roles, applications, contacts, and context in one place.</p></div><div class="companies-actions">${add}<label class="linkedin-import interactive"><span>Import LinkedIn CSV</span><input id="linkedin-csv" type="file" accept=".csv,text/csv"><small>Only connections matching these companies are saved.</small></label></div></header><div class="tracker-tools company-tools"><label>${icons.search}<input id="company-search" type="search" placeholder="Search companies" value="${escapeHtml(state.companyQuery)}" aria-label="Search companies" aria-describedby="company-count" autocomplete="off"></label><label><span class="visually-hidden">Show companies</span><select id="company-show">${COMPANY_FILTERS.map(([value, label]) => `<option value="${value}" ${state.companyShow === value ? "selected" : ""}>${label}</option>`).join("")}</select></label></div><p class="company-count" id="company-count" aria-live="polite">${companyCountText(visible)}</p><div id="company-results">${companyResultsMarkup(companies)}</div></section>`;
+  const title = '<h1 class="visually-hidden" id="companies-title" tabindex="-1">Companies</h1>';
+  if (!companies.length) return `<section class="companies-page" aria-labelledby="companies-title">${title}${clearStateMarkup("No companies yet.", "They show up once the scout finds a posting.", `<div class="clear-actions"><button class="secondary-button interactive" type="button" data-add-company>${icons.plus}Add company</button><button class="ghost-button interactive" type="button" data-import-linkedin>${icons.userPlus}<span>Import LinkedIn</span></button></div>`)}${LINKEDIN_INPUT}</section>`;
+  return `<section class="companies-page" aria-labelledby="companies-title">${title}${companyToolbarMarkup(companies)}<p class="visually-hidden" id="company-count" aria-live="polite">${companyCountText(shownCompanies(companies).length)}</p><div id="company-results">${companyResultsMarkup(companies)}</div>${LINKEDIN_INPUT}</section>`;
 }
 
 function companyCountText(count) {
@@ -1732,50 +2953,121 @@ function renderCompanyResults() {
   const results = document.querySelector("#company-results");
   if (!all || !results) return;
   results.innerHTML = companyResultsMarkup(all);
-  document.querySelector("#company-count").textContent = companyCountText(filterCompanies(all, { query: state.companyQuery, show: state.companyShow }).length);
+  for (const [value] of COMPANY_TABS) {
+    const tally = document.querySelector(`[data-company-tally="${value}"]`);
+    if (tally) tally.textContent = new Intl.NumberFormat().format(shownCompanies(all, value).length);
+  }
+  document.querySelector("#company-count").textContent = companyCountText(shownCompanies(all).length);
 }
 
 function contactMarkup(contact) {
-  const detail = [contact.title, contact.source === "linkedin_csv" ? "LinkedIn connection" : "Manual contact"].filter(Boolean).join(" · ");
+  const detail = [contact.title, contact.source === "linkedin_csv" ? "LinkedIn" : ""].filter(Boolean).join(" · ");
   // stored urls predate the check
   const linkedin = safeHttpsUrl(contact.linkedin_url);
-  return `<article class="contact-row" data-contact-id="${contact.id}"><div><strong>${escapeHtml(contact.name)}</strong>${detail ? `<span>${escapeHtml(detail)}</span>` : ""}${contact.email ? `<a href="mailto:${encodeURIComponent(contact.email)}">${escapeHtml(contact.email)}</a>` : ""}</div><div class="row-actions">${linkedin ? `<a class="text-button interactive" href="${escapeHtml(linkedin)}" target="_blank" rel="noopener noreferrer">LinkedIn ${icons.external}</a>` : ""}${moreButtonMarkup(contact.name)}</div></article>`;
+  const name = escapeHtml(contact.name);
+  const reach = linkedin ? `<a class="icon-button interactive" href="${escapeHtml(linkedin)}" target="_blank" rel="noopener noreferrer" aria-label="${name} on LinkedIn" title="LinkedIn">${icons.arrowUpRight}</a>`
+    : contact.email ? `<a class="icon-button interactive" href="mailto:${encodeURIComponent(contact.email)}" aria-label="Email ${name}" title="${escapeHtml(contact.email)}">${icons.mail}</a>` : "";
+  return `<li class="contact-row" data-contact-id="${contact.id}"><span class="contact-avatar" data-tone="${initialsTone(contact.name)}" aria-hidden="true">${escapeHtml(initials(contact.name))}</span><span class="contact-copy"><strong>${name}</strong>${detail ? `<span>${escapeHtml(detail)}</span>` : ""}</span>${reach}${moreButtonMarkup(contact.name)}</li>`;
 }
 
 function companyLinkMarkup(link) {
   const href = linkHref(link.url);
   const label = linkLabel(link);
   const body = href
-    ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer"><span>${escapeHtml(label)}</span>${icons.external}</a>`
-    : `<span class="company-link-plain">${escapeHtml(label)}<small>Not linked because it isn't https</small></span>`;
-  return `<article class="company-link-row" data-link-id="${link.id}">${body}${moreButtonMarkup(label)}</article>`;
+    ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${icons.link}<span>${escapeHtml(label)}</span></a>`
+    : `<span class="company-link-plain">${icons.link}<span>${escapeHtml(label)}</span><small>Not linked because it isn't https</small></span>`;
+  return `<li class="company-link-row" data-link-id="${link.id}">${body}${moreButtonMarkup(label)}</li>`;
+}
+
+function companyGroupMarkup(id, icon, label, rows) {
+  const open = !state.companyFolds.has(id);
+  return `<section class="company-group" aria-labelledby="company-${id}-title"><h2 class="company-group-head" id="company-${id}-title"><button class="lane-toggle interactive" type="button" data-company-group="${id}" aria-expanded="${open}">${icons.chevronDown}${icons[icon]}<span class="lane-label">${label}</span><span class="lane-count">${new Intl.NumberFormat().format(rows.length)}</span></button></h2><ul class="company-jobs"${open ? "" : " hidden"}>${rows.join("")}</ul></section>`;
+}
+
+function companyApplicationMarkup(job) {
+  const when = job.applied_at ? `<time datetime="${escapeHtml(job.applied_at)}" title="${escapeHtml(formatAbsolute(job.applied_at))}">${escapeHtml(shortDate(job.applied_at))}</time>${dayCountMarkup(job.status, job.applied_at)}` : "";
+  return `<li class="company-job is-application" data-company-job="${escapeHtml(job.dedupe_key)}"><span class="company-job-copy">${roleLinkMarkup(job.dedupe_key, job.title)}</span><span class="company-job-when">${when}</span><span class="company-job-next">${escapeHtml(job.next_step || "")}</span><span class="company-job-end">${standingPillMarkup(job)}</span>${moreButtonMarkup(job.title)}</li>`;
+}
+
+function companyRoleMarkup(job) {
+  const seen = Date.parse(job.first_seen || "");
+  const tier = fanTier(rankingScore(job));
+  const age = Number.isFinite(seen) ? `<time class="row-age" datetime="${escapeHtml(job.first_seen)}" title="${escapeHtml(formatAbsolute(job.first_seen))}">${escapeHtml(agoShort(seen))}</time>` : "";
+  const gone = job.closed ? "Closed" : job.status === "archived" ? "Dismissed" : "";
+  const end = gone ? `<span class="role-gone">${gone}</span>` : `${["queued", "saved"].includes(job.status) ? standingPillMarkup(job) : ""}${fanMarkup(tier)}<span class="visually-hidden">${TIER_LABELS[tier]}</span>${age}`;
+  return `<li class="company-job${gone ? " is-gone" : ""}" data-company-job="${escapeHtml(job.dedupe_key)}"><span class="company-job-copy">${roleLinkMarkup(job.dedupe_key, job.title)}<span class="company-job-place">${escapeHtml(job.location || "Location not listed")}</span></span><span class="company-job-end">${end}</span>${moreButtonMarkup(job.title)}</li>`;
+}
+
+const TIMELINE_LIMIT = 6;
+
+function companyTimelineMarkup(company) {
+  const events = companyTimeline(company, { interviews: state.trackerData?.interviews || [], reminders: state.trackerData?.reminders || [] });
+  if (!events.length) return '<p class="rail-empty">Nothing yet.</p>';
+  const shown = state.companyTimelineAll ? events : events.slice(0, TIMELINE_LIMIT);
+  const when = (event) => event.timed ? soonLabel(event.at) : shortDate(event.at);
+  const rows = shown.map((event) => `<li class="timeline-item${event.open ? " is-open" : ""}" data-kind="${event.kind}"><span class="timeline-dot" aria-hidden="true"></span><span class="timeline-copy"><span>${escapeHtml(event.label)}</span><time datetime="${new Date(event.at).toISOString()}">${escapeHtml(when(event))}</time></span></li>`).join("");
+  const more = events.length > TIMELINE_LIMIT ? `<button class="text-button interactive timeline-more" type="button" data-timeline-more aria-expanded="${state.companyTimelineAll}">${state.companyTimelineAll ? "Show less" : `${new Intl.NumberFormat().format(events.length - TIMELINE_LIMIT)} more`}</button>` : "";
+  return `<ol class="timeline">${rows}</ol>${more}`;
+}
+
+// tracker data lands after the page, so only the timeline redraws
+function refreshCompanyTimeline() {
+  const company = state.companiesData?.company;
+  const box = document.querySelector("#company-timeline");
+  if (company && box) box.innerHTML = companyTimelineMarkup(company);
+}
+
+function railHeadMarkup(id, icon, label, action = "") {
+  return `<div class="rail-head"><h2 id="${id}" tabindex="-1">${icons[icon]}<span>${label}</span></h2>${action}</div>`;
 }
 
 function companyDetailMarkup(company) {
   const account = company.account;
   const accountMarkup = company.account_protected
-    ? '<p class="protected-copy">ATS account details stay unavailable until protected profile access is enabled.</p>'
-    : account ? `<dl class="company-facts">${factItem("Account", account.account_exists === true ? "Exists" : account.account_exists === false ? "Does not exist" : "Unknown")}${factItem("Sign-in email", account.sign_in_email)}${account.password_manager_url ? `<div><dt>Password manager</dt><dd><a href="${escapeHtml(account.password_manager_url)}" target="_blank" rel="noopener noreferrer">Open entry ${icons.external}</a></dd></div>` : ""}</dl>` : '<p class="muted-copy">No ATS account status recorded.</p>';
-  const aliases = company.aliases?.length ? `<p>Also matches jobs posted as ${escapeHtml(new Intl.ListFormat("en-US", { type: "conjunction" }).format(company.aliases))}.</p>` : "";
-  const hidden = company.hidden ? '<p class="company-warning company-hidden-note"><span aria-hidden="true">!</span><span>Hidden from the Companies index. Its jobs still show everywhere else.</span><button class="text-button interactive" type="button" data-restore-company>Show in Companies</button></p>' : "";
-  return `<article class="company-detail" aria-labelledby="company-title"><header class="company-detail-heading" data-company-key="${escapeHtml(company.key)}"><div><a href="/companies" data-route>Companies</a><div class="company-title-row">${companyLogoMarkup(company.name, "company-monogram")}<h1 id="company-title" tabindex="-1">${escapeHtml(company.name)}</h1>${moreButtonMarkup(company.name)}</div><p>${countLabel(company.postings.length, "posting")} · ${countLabel(company.applications.length, "application")}${company.connections_count ? ` · ${countLabel(company.connections_count, "connection")}` : ""}</p>${aliases}</div></header>${hidden}<div class="company-detail-grid"><main>
-    <section class="company-section" aria-labelledby="company-applications-title"><h2 id="company-applications-title">Applications</h2>${company.applications.length ? `<div class="company-application-list">${company.applications.map((job) => `<article><div><strong>${roleLinkMarkup(job.dedupe_key, job.title)}</strong><span>${job.applied_at ? `Applied ${escapeHtml(formatDate(job.applied_at))}` : escapeHtml(formatDate(job.application_updated_at))}</span></div>${statusMarkup(job.status)}</article>`).join("")}</div>` : '<p class="muted-copy">No applications at this company yet.</p>'}</section>
-    <section class="company-section" aria-labelledby="company-postings-title"><h2 id="company-postings-title">Postings</h2>${company.postings.length ? "" : '<p class="muted-copy">No postings yet. They show up here once the scout finds one.</p>'}<div class="company-posting-list">${company.postings.map((job) => `<article><div><strong>${roleLinkMarkup(job.dedupe_key, job.title)}</strong><span>${escapeHtml(job.location || "Location not listed")}</span></div><div>${statusMarkup(job.status)}${job.url ? `<a class="icon-button interactive" href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${escapeHtml(job.title)} posting">${icons.external}</a>` : ""}</div></article>`).join("")}</div></section>
-    <section class="company-section" aria-labelledby="company-contacts-title"><div class="section-heading"><div><h2 id="company-contacts-title" tabindex="-1">Contacts</h2><p>${company.contacts.length ? `${company.contacts.length} people connected to this company.` : "Keep useful people with the company."}</p></div></div>${company.contacts.length ? `<div class="contact-list">${company.contacts.map(contactMarkup).join("")}</div>` : ""}<details class="contact-add"><summary>Add contact</summary><form id="contact-form"><input type="hidden" name="company" value="${escapeHtml(company.name)}"><label>Name<input name="name" type="text" required maxlength="500" autocomplete="name"></label><label>Role <span>(optional)</span><input name="title" type="text" maxlength="500" autocomplete="organization-title"></label><label>Email <span>(optional)</span><input name="email" type="email" maxlength="500" autocomplete="email"></label><label>LinkedIn URL <span>(optional)</span><input name="linkedin_url" type="url" maxlength="2000" inputmode="url" placeholder="https://"></label><button class="outlined-button interactive" type="submit">Save contact</button></form></details></section>
-  </main><aside>
-    <section class="company-section"><h2>Notes</h2><label class="company-notes"><span class="visually-hidden">Notes about ${escapeHtml(company.name)}</span><textarea id="company-note" rows="8" maxlength="20000" placeholder="Interview context, referrals, or follow-up notes">${escapeHtml(company.note?.body || "")}</textarea><small id="company-note-state">Saved automatically</small></label></section>
-    <section class="company-section"><h2>ATS account</h2>${accountMarkup}</section>
-    <section class="company-section" aria-labelledby="company-links-title"><div class="section-heading"><h2 id="company-links-title" tabindex="-1">Links</h2><button class="text-button interactive" type="button" data-add-company-link>Add link</button></div>${(company.saved_links || []).length ? `<div class="company-links saved-links">${company.saved_links.map(companyLinkMarkup).join("")}</div>` : ""}${company.links.length ? `<h3 class="company-links-heading">From postings</h3><div class="company-links">${company.links.slice(0, 12).map((link) => linkHref(link.url) ? `<a href="${escapeHtml(linkHref(link.url))}" target="_blank" rel="noopener noreferrer"><span>${escapeHtml(link.label)}</span>${icons.external}</a>` : `<span class="company-link-plain">${escapeHtml(link.label)}</span>`).join("")}</div>` : ""}${!(company.saved_links || []).length && !company.links.length ? '<p class="muted-copy">No links yet.</p>' : ""}</section>
-  </aside></div></article>`;
+    ? '<p class="rail-empty">Unavailable until protected profile access is on.</p>'
+    : account ? `<dl class="company-facts">${factItem("Account", account.account_exists === true ? "Exists" : account.account_exists === false ? "Does not exist" : "Unknown")}${factItem("Sign-in email", account.sign_in_email)}${account.password_manager_url ? `<div><dt>Password manager</dt><dd><a href="${escapeHtml(account.password_manager_url)}" target="_blank" rel="noopener noreferrer">Open entry ${icons.external}</a></dd></div>` : ""}</dl>` : "";
+  const number = new Intl.NumberFormat();
+  const place = mainLocation(company);
+  const people = company.contacts?.length || 0;
+  const meta = [
+    place ? `<span>${icons.mapPin}${escapeHtml(place)}</span>` : "",
+    people ? `<span>${icons.users}${number.format(people)} you know</span>` : "",
+    company.aliases?.length ? `<span title="Also matches jobs posted as ${escapeHtml(new Intl.ListFormat("en-US", { type: "conjunction" }).format(company.aliases))}">${icons.tag}${escapeHtml(company.aliases.join(", "))}</span>` : "",
+  ].join("");
+  const hidden = company.hidden ? `<p class="company-warning company-hidden-note">${icons.eyeOff}<span>Hidden from Companies. Its jobs still show everywhere else.</span><button class="text-button interactive" type="button" data-restore-company>Show in Companies</button></p>` : "";
+  const applications = applicationsOf(company).map(companyApplicationMarkup);
+  const open = openRoles(company).map(companyRoleMarkup);
+  const past = pastRoles(company).map(companyRoleMarkup);
+  const groups = [
+    applications.length ? companyGroupMarkup("applications", "send", "Applications", applications) : "",
+    open.length ? companyGroupMarkup("open", "inbox", "Open roles", open) : "",
+    past.length ? companyGroupMarkup("past", "archive", "Closed or dismissed", past) : "",
+  ].join("");
+  const links = company.saved_links || [];
+  const contacts = company.contacts || [];
+  return `<article class="company-detail" aria-labelledby="company-title"><a class="icon-button interactive company-back" href="/companies" data-route aria-label="All companies" title="All companies">${icons.chevronLeft}</a>
+    <header class="company-detail-heading" data-company-key="${escapeHtml(company.key)}">${companyLogoMarkup(company.name, "company-monogram")}<div class="company-hero-copy"><h1 class="company-name" id="company-title" tabindex="-1"${tintAttributes(company.name)}>${escapeHtml(company.name)}</h1>${meta ? `<p class="company-hero-meta">${meta}</p>` : ""}</div><div class="company-hero-actions"><button class="icon-button interactive" type="button" data-company-hide aria-pressed="${company.hidden}" aria-label="${company.hidden ? "Show in Companies" : "Hide from Companies"}" title="${company.hidden ? "Show in Companies" : "Hide from Companies"}">${icons[company.hidden ? "eye" : "eyeOff"]}</button>${moreButtonMarkup(company.name)}</div></header>${hidden}
+    <div class="company-detail-grid"><div class="company-main">${groups || clearStateMarkup("No roles yet.", "They show up here once the scout finds one.")}</div>
+    <aside class="company-rail" aria-label="About ${escapeHtml(company.name)}">
+      <section class="rail-section" aria-labelledby="company-contacts-title">${railHeadMarkup("company-contacts-title", "users", "People")}${contacts.length ? `<ul class="contact-list">${contacts.map(contactMarkup).join("")}</ul>` : ""}<details class="contact-add"><summary class="text-button interactive">${icons.userPlus}<span>Add person</span></summary><form id="contact-form"><input type="hidden" name="company" value="${escapeHtml(company.name)}"><label>Name<input name="name" type="text" required maxlength="500" autocomplete="name"></label><label>Role <span>(optional)</span><input name="title" type="text" maxlength="500" autocomplete="organization-title"></label><label>Email <span>(optional)</span><input name="email" type="email" maxlength="500" autocomplete="email"></label><label>LinkedIn URL <span>(optional)</span><input name="linkedin_url" type="url" maxlength="2000" inputmode="url" placeholder="https://"></label><button class="secondary-button interactive" type="submit">Save</button></form></details></section>
+      <section class="rail-section" aria-labelledby="company-notes-title">${railHeadMarkup("company-notes-title", "note", "Notes", '<small class="note-state" id="company-note-state" aria-live="polite"></small>')}<label class="company-notes"><span class="visually-hidden">Notes about ${escapeHtml(company.name)}</span><textarea id="company-note" rows="4" maxlength="20000" placeholder="Who you met, what they said">${escapeHtml(state.companyNoteLocal?.key === company.key ? state.companyNoteLocal.body : company.note?.body || "")}</textarea></label></section>
+      <section class="rail-section" aria-labelledby="company-timeline-title">${railHeadMarkup("company-timeline-title", "history", "Timeline")}<div id="company-timeline">${companyTimelineMarkup(company)}</div></section>
+      <section class="rail-section" aria-labelledby="company-links-title">${railHeadMarkup("company-links-title", "link", "Links", `<button class="icon-button interactive" type="button" data-add-company-link aria-label="Add link" title="Add link">${icons.plus}</button>`)}${links.length ? `<ul class="company-links">${links.map(companyLinkMarkup).join("")}</ul>` : '<p class="rail-empty">None saved.</p>'}</section>
+      ${accountMarkup ? `<section class="rail-section" aria-labelledby="company-account-title">${railHeadMarkup("company-account-title", "shieldCheck", "ATS account")}${accountMarkup}</section>` : ""}
+    </aside></div></article>`;
 }
 
 // rerenders must keep focus
+const COMPANY_TOOLS = ["data-company-show", "data-company-search", "data-company-filter", "data-company-sort", "data-company-more", "data-company-hide", "data-company-group", "data-timeline-more"];
+
 function companyFocusPath() {
   const active = document.activeElement;
   if (!active || active === document.body || !routeView.contains(active)) return null;
   // checkboxes have no selection
   const selection = active.matches("textarea, input:not([type=checkbox])") ? [active.selectionStart, active.selectionEnd] : null;
   if (active.id) return { selector: `#${CSS.escape(active.id)}`, selection };
+  const tool = COMPANY_TOOLS.find((name) => active.hasAttribute(name));
+  if (tool) return { selector: `[${tool}="${CSS.escape(active.getAttribute(tool))}"]`, selection };
   const holder = active.closest("[data-company-key], [data-link-id], [data-contact-id], [data-rule-id]");
   const attr = holder && ["data-company-key", "data-link-id", "data-contact-id", "data-rule-id"].find((name) => holder.hasAttribute(name));
   if (!attr) return null;
@@ -1803,32 +3095,616 @@ function renderCompanies({ focus = false } = {}) {
   else restoreCompanyFocus(kept);
 }
 
-function ruleDescription(rule) {
-  if (rule.kind === "archive_title") return `Archive new titles containing “${rule.pattern}”`;
-  if (rule.kind === "tag_title") return `Tag titles containing “${rule.pattern}” as “${rule.value}”`;
-  return `Add ${rule.value} ranking points to companies containing “${rule.pattern}”`;
+// --- profile ---
+
+const PROFILE_SECTIONS = [["you", "You", "profile"], ["scan", "Scan", "radar"], ["ranking", "Ranking", "sort"], ["tidy", "Tidy", "timer"], ["alerts", "Alerts", "bell"], ["look", "Look", "palette"], ["data", "Data", "download"]];
+const THEME_COLORS = { dark: "#0e0c0a", light: "#ebe6de" };
+const DENSITIES = [["roomy", "Roomy"], ["auto", "Auto"], ["compact", "Compact"]];
+const TITLE_RULE_KINDS = [["archive_title", "Archive the job"], ["tag_title", "Tag the job"]];
+const profileOpenRole = { documents: '[data-profile-property="name"]', answer_templates: '[data-profile-property="name"]', stories: '[data-profile-property="title"]', fields: '[data-profile-property="value"]' };
+
+function storedValue(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
 }
 
-function ruleCardMarkup(rule) {
-  return `<article class="rule-card" data-rule-id="${rule.id}"><div><h3>${escapeHtml(rule.name)}</h3><p>${escapeHtml(ruleDescription(rule))}</p></div><div class="rule-actions"><label class="rule-toggle"><input type="checkbox" data-rule-toggle="${rule.id}" ${rule.enabled ? "checked" : ""}><span>${rule.enabled ? '<span aria-hidden="true">✓</span>' : ""}${rule.enabled ? "Enabled" : "Paused"}</span></label>${moreButtonMarkup(rule.name)}</div></article>`;
+function storeValue(key, value) {
+  try {
+    if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value);
+  } catch { /* storage is optional */ }
 }
 
-function profileMarkup() {
-  if (state.rulesError) return `<section class="page-shell"><div class="empty-state error-state"><h1>Couldn't load rules.</h1><p>${escapeHtml(state.rulesError)}</p><button class="tonal-button interactive" type="button" data-retry-rules>Retry</button></div></section>`;
-  const rules = state.rules || [];
-  return `<section class="profile-page" aria-labelledby="profile-title"><header class="profile-heading"><div><h1 id="profile-title" tabindex="-1">Profile</h1><p>Keep reusable facts and quiet automation in one place.</p></div>${state.quickFillEnabled ? '<button class="tonal-button interactive" type="button" data-quick-fill-toggle>Open Quick-fill</button>' : ""}</header>${scanMarkup(scan.view())}<section class="profile-section" aria-labelledby="rules-title"><div class="section-heading"><div><h2 id="rules-title" tabindex="-1">Inbox rules</h2><p>Rules run top to bottom, and the first archive rule that matches a job claims it. Matches are literal and ignore case. Pausing, editing or deleting a rule does not undo what it already did.</p></div></div><form class="rule-form" id="rule-form"><label><span>Name</span><input name="name" maxlength="120" required placeholder="Archive senior roles"></label><label><span>Action</span><select name="kind"><option value="archive_title">Archive title</option><option value="tag_title">Tag title</option><option value="boost_company">Boost company</option></select></label><label><span>Contains</span><input name="pattern" maxlength="120" required placeholder="Senior"></label><label><span>Tag or boost</span><input name="value" maxlength="40" placeholder="Systems or 25"><small>Leave empty for archive rules.</small></label><button class="filled-button interactive" type="submit">Add rule</button></form>${rules.length ? `<div class="rule-list">${rules.map(ruleCardMarkup).join("")}</div>` : '<div class="profile-empty"><h3>No rules yet.</h3><p>Add one above to archive, tag or boost matching jobs as they arrive.</p></div>'}</section>`;
+function settingCopy(title, detail, id) {
+  return `<span class="setting-copy"><span class="setting-title" id="${id}-title">${escapeHtml(title)}</span>${detail ? `<span class="setting-detail" id="${id}-detail">${escapeHtml(detail)}</span>` : ""}</span>`;
+}
+
+// the whole row flips the switch
+function switchRow({ id, title, detail = "", checked, data }) {
+  return `<label class="setting-row" for="${id}">${settingCopy(title, detail, id)}<input class="switch" id="${id}" type="checkbox" role="switch" ${data} aria-labelledby="${id}-title"${detail ? ` aria-describedby="${id}-detail"` : ""}${checked ? " checked" : ""}></label>`;
+}
+
+function selectRow({ id, title, detail = "", options, value, data }) {
+  const list = options.map(([option, label]) => `<option value="${escapeHtml(option)}"${String(option) === String(value) ? " selected" : ""}>${escapeHtml(label)}</option>`).join("");
+  return `<div class="setting-row">${settingCopy(title, detail, id)}<span class="setting-select"><select id="${id}" ${data} aria-labelledby="${id}-title"${detail ? ` aria-describedby="${id}-detail"` : ""}>${list}</select>${icons.chevronDown}</span></div>`;
+}
+
+function segmentRow({ id, title, detail = "", options, value, data }) {
+  const radios = options.map(([option, label]) => `<label><input type="radio" id="${id}-${option}" name="${id}" value="${option}" ${data}${option === value ? " checked" : ""}><span>${escapeHtml(label)}</span></label>`).join("");
+  return `<div class="setting-row">${settingCopy(title, detail, id)}<span class="segmented" role="radiogroup" aria-labelledby="${id}-title">${radios}</span></div>`;
+}
+
+function actionRow({ title, detail, icon, data }) {
+  return `<button class="setting-row setting-action interactive" type="button" ${data}><span class="setting-copy"><span class="setting-title">${escapeHtml(title)}</span><span class="setting-detail">${escapeHtml(detail)}</span></span><span class="setting-icon" aria-hidden="true">${icon}</span></button>`;
+}
+
+function settingsSection(id, title, body) {
+  return `<section class="settings-section" id="${id}" aria-labelledby="${id}-heading" data-settings-section><h2 class="settings-heading" id="${id}-heading" tabindex="-1">${title}</h2>${body}</section>`;
+}
+
+function settingsTrouble(title, detail, button) {
+  return `<div class="settings-box"><div class="setting-row"><span class="setting-copy"><span class="setting-title">${escapeHtml(title)}</span>${detail ? `<span class="setting-detail">${escapeHtml(detail)}</span>` : ""}</span>${button}</div></div>`;
+}
+
+// --- profile: you ---
+
+function youItemMarkup(kind, row, title, detail, pill = "") {
+  const name = title || PROFILE_KINDS[kind].one;
+  return `<article class="profile-item you-item" data-profile-ref="${escapeHtml(`${kind}:${itemId(kind, row)}`)}"><button class="you-item-main interactive" type="button" data-you-open><span class="setting-title">${escapeHtml(name)}</span>${detail ? `<span class="setting-detail">${escapeHtml(detail)}</span>` : ""}</button>${pill}${moreButtonMarkup(name)}</article>`;
+}
+
+function youFieldMarkup(field) {
+  const label = field.label || field.key;
+  return `<button class="you-field interactive" type="button" data-you-copy="${escapeHtml(field.key)}"><span class="you-field-label"><span class="visually-hidden">Copy </span>${escapeHtml(label)}</span><span class="you-field-value">${escapeHtml(field.value)}</span><span class="you-field-icon" aria-hidden="true">${icons.copy}${icons.check}</span></button>`;
+}
+
+function youMarkup() {
+  const profile = state.quickFillProfile;
+  if (!profile) {
+    if (state.quickFillError) return settingsTrouble("Couldn't load your profile.", state.quickFillError, '<button class="secondary-button interactive" type="button" data-you-retry>Retry</button>');
+    return '<div class="you-loading skeleton" aria-hidden="true"></div>';
+  }
+  if (state.profileEdit) {
+    return `<div class="you-edit-bar"><span class="quick-fill-save-state" role="status">${escapeHtml(state.quickFillSaveState || "Changes save automatically")}</span><button class="secondary-button interactive" type="button" data-you-done>Done</button></div>${quickFillEditorMarkup("page", { job: null, data: false })}`;
+  }
+  const who = identity(profile);
+  const head = `<header class="you-head"><span class="you-monogram" aria-hidden="true">${who.initials ? escapeHtml(who.initials) : icons.profile}</span><div class="you-who"><p class="you-name${who.name ? "" : " is-empty"}">${escapeHtml(who.name || "Your name")}</p>${who.line ? `<p class="you-line">${escapeHtml(who.line)}</p>` : ""}</div><button class="icon-button interactive" type="button" data-you-edit aria-label="Edit profile" title="Edit">${icons.pencil}</button></header>`;
+  const fields = youFields(profile);
+  const setup = profile.fields?.length
+    ? '<button class="secondary-button interactive" type="button" data-you-edit>Fill in</button>'
+    : `<button class="secondary-button interactive" type="button" data-quick-fill-setup${state.quickFillSetupSaving || state.quickFillContextPendingKey ? " disabled" : ""}>Set up</button>`;
+  const fieldBox = fields.length
+    ? `<div class="settings-box you-fields">${fields.map(youFieldMarkup).join("")}</div>`
+    : settingsTrouble(profile.fields?.length ? "Nothing filled in yet." : "No details yet.", "What you paste into applications, one click to copy.", setup);
+  const now = Date.now();
+  const documents = (profile.documents || []).map((document) => youItemMarkup("documents", document, document.name, documentDetail(document, now), document.default ? '<span class="settings-pill">Default</span>' : ""));
+  const answers = [
+    ...(profile.answer_templates || []).map((template) => youItemMarkup("answer_templates", template, template.name, `Template · ${countLabel(wordCount(template.body), "word")}`)),
+    ...(profile.stories || []).map((story) => youItemMarkup("stories", story, story.title, `Story · ${countLabel(storyWords(story), "word")}`)),
+  ];
+  const box = (rows) => rows.length ? `<div class="settings-box you-items">${rows.join("")}</div>` : "";
+  const adds = `<div class="you-adds">${[["documents", "Add resume"], ["answer_templates", "Add answer"], ["stories", "Add story"]].map(([kind, label]) => `<button class="ghost-button interactive" type="button" data-you-add="${kind}">${icons.plus}<span>${label}</span></button>`).join("")}</div>`;
+  return `${head}${fieldBox}${box(documents)}${box(answers)}${adds}`;
+}
+
+function renderProfileYou() {
+  const surface = document.querySelector("#profile-quick-fill");
+  if (!surface) return;
+  keepSurface(surface, () => { surface.innerHTML = youMarkup(); });
+}
+
+function setProfileEdit(on) {
+  state.profileEdit = on;
+  renderProfileYou();
+  const surface = document.querySelector("#profile-quick-fill");
+  if (on) { surface?.querySelector("[data-profile-kind]")?.focus({ preventScroll: true }); return; }
+  surface?.querySelector("[data-you-edit]")?.focus({ preventScroll: true });
+  document.querySelector("#you")?.scrollIntoView({ block: "nearest" });
+}
+
+function addFromProfile(kind) {
+  state.profileEdit = true;
+  renderProfileYou();
+  const input = document.querySelector(`#profile-quick-fill [data-profile-add-input="${kind}"]`);
+  input?.focus({ preventScroll: true });
+  input?.scrollIntoView({ block: "center" });
+}
+
+function openFromProfile(item) {
+  const c = item && profileContext(item);
+  if (c) openProfileItem(c, profileOpenRole[c.kind]);
+}
+
+let copyFlashTimer = 0;
+
+async function copyYouField(button) {
+  const field = (state.quickFillProfile?.fields || []).find((item) => item.key === button.dataset.youCopy);
+  if (!field) return;
+  const label = field.label || field.key;
+  try {
+    await navigator.clipboard.writeText(field.value);
+  } catch {
+    const manual = copyTextFallback(field.value);
+    if (manual) {
+      manual.setAttribute("aria-label", `${label}; press Control C to copy`);
+      showSnackbar("Couldn't copy. Text selected.");
+      setTimeout(() => manual.remove(), 6000);
+      return;
+    }
+  }
+  clearTimeout(copyFlashTimer);
+  routeView.querySelectorAll(".you-field.is-copied").forEach((node) => node.classList.remove("is-copied"));
+  button.classList.add("is-copied");
+  announce(`${label} copied.`);
+  copyFlashTimer = setTimeout(() => button.classList.remove("is-copied"), 1600);
+}
+
+// --- profile: ranking ---
+
+function autoRuleName(rule) {
+  return ruleSentence(rule).slice(0, 120);
+}
+
+function rankChipMarkup(rule) {
+  const points = Math.abs(Number(rule.value) || 0);
+  return `<span class="rank-chip${rule.enabled ? "" : " is-paused"}" data-rule-id="${rule.id}"><button class="rank-chip-main interactive" type="button" data-menu-trigger aria-haspopup="menu" aria-expanded="false" title="${escapeHtml(ruleSentence(rule))}">${companyLogoMarkup(rule.pattern, "company-monogram rank-logo")}<span class="rank-chip-name">${escapeHtml(rule.pattern)}</span><span class="visually-hidden">, ${points} points${rule.enabled ? "" : ", paused"}</span></button><button class="rank-chip-remove interactive" type="button" data-rule-remove="${rule.id}" aria-label="Remove ${escapeHtml(rule.pattern)}" title="Remove">${icons.close}</button></span>`;
+}
+
+function ruleRowMarkup(rule) {
+  const own = rule.name && rule.name !== autoRuleName(rule) ? rule.name : "";
+  const id = `rule-${rule.id}`;
+  return `<div class="setting-row rule-row${rule.enabled ? "" : " is-paused"}" data-rule-id="${rule.id}">${settingCopy(ruleSentence(rule), own, id)}<input class="switch" id="${id}-on" type="checkbox" role="switch" data-rule-toggle="${rule.id}" aria-labelledby="${id}-title"${rule.enabled ? " checked" : ""}>${moreButtonMarkup(rule.name)}</div>`;
+}
+
+function rankingMarkup() {
+  if (state.rulesError) return settingsSection("ranking", "Ranking", settingsTrouble("Couldn't load ranking rules.", state.rulesError, '<button class="secondary-button interactive" type="button" data-retry-rules>Retry</button>'));
+  if (!state.rules) return settingsSection("ranking", "Ranking", '<div class="settings-loading skeleton" aria-hidden="true"></div>');
+  const { boosts, buries, rows } = rankRules(state.rules);
+  const group = (kind, title, detail, list) => `<div class="setting-row is-stacked">${settingCopy(title, detail, kind)}<div class="rank-chips" role="group" aria-labelledby="${kind}-title">${list.map(rankChipMarkup).join("")}<button class="rank-add interactive" id="rank-add-${kind}" type="button" data-rank-add="${kind}">${icons.plus}<span>Add<span class="visually-hidden"> to ${title}</span></span></button></div></div>`;
+  const ruleBox = rows.length ? `<div class="settings-box">${rows.map(ruleRowMarkup).join("")}</div>` : "";
+  return settingsSection("ranking", "Ranking", `<div class="settings-box">${group("boost", "Boost", "Float these to the top", boosts)}${group("bury", "Bury", "Sink these to the bottom", buries)}</div>${ruleBox}<button class="ghost-button interactive settings-add" id="rule-add" type="button" data-rule-add>${icons.plus}<span>Add rule</span></button>`);
+}
+
+async function createRule(payload) {
+  const { body, error } = await companyWrite("/api/v1/rules", { method: "POST", body: JSON.stringify(payload) }, "Couldn't add the rule.");
+  if (error) return { error };
+  jobsWriteLanded();
+  state.rules = [...(state.rules || []), body.rule];
+  if (routeRoot() === "profile") renderProfile();
+  state.loaded = false;
+  loadInbox();
+  return { rule: body.rule };
+}
+
+function companyChoices() {
+  return [...new Set(state.jobs.map((job) => job.company).filter(Boolean))].sort((a, b) => a.localeCompare(b)).slice(0, 400);
+}
+
+// one company, one spot; two rules would stack their points
+function rankedRule(pattern, except = null) {
+  const key = String(pattern).trim().toLowerCase();
+  return (state.rules || []).find((rule) => rule.kind === "boost_company" && rule.id !== except && String(rule.pattern).trim().toLowerCase() === key) || null;
+}
+
+function addRankRule(bury) {
+  const kind = bury ? "bury" : "boost";
+  let added = null;
+  openEditor({
+    title: bury ? "Bury a company" : "Boost a company", submit: "Add", always: true,
+    focusBack: () => (added ? ruleFocus(added)() : document.querySelector(`#rank-add-${kind}`)?.focus({ preventScroll: true })),
+    fields: [
+      { name: "pattern", label: "Company", value: "", required: true, maxlength: 120, list: companyChoices() },
+      { name: "points", label: "Points", value: "25", type: "number", min: 1, max: 100, required: true, inputmode: "numeric", help: bury ? "How far it sinks, 1 to 100." : "How far it rises, 1 to 100." },
+    ],
+    async save(changes) {
+      const pattern = String(changes.pattern ?? "").trim();
+      const value = rankPoints(changes.points ?? "25", bury);
+      if (!pattern) return "Enter a company.";
+      if (value === null) return "Points must be a whole number from 1 to 100.";
+      const taken = rankedRule(pattern);
+      if (taken) return `${taken.pattern} is already in ${Number(taken.value) < 0 ? "Bury" : "Boost"}.`;
+      const rule = { kind: "boost_company", pattern, value: String(value) };
+      const result = await createRule({ ...rule, name: autoRuleName(rule) });
+      if (result.error) return result.error;
+      added = result.rule.id;
+      showSnackbar(`${pattern} added to ${bury ? "Bury" : "Boost"}.`);
+      return "";
+    },
+  });
+}
+
+function addTitleRule() {
+  let added = null;
+  openEditor({
+    title: "Add rule", submit: "Add", always: true,
+    focusBack: () => (added ? ruleFocus(added)() : document.querySelector("#rule-add")?.focus({ preventScroll: true })),
+    fields: [
+      { name: "kind", label: "When a title has a phrase", value: "archive_title", options: TITLE_RULE_KINDS },
+      { name: "pattern", label: "Phrase", value: "", required: true, maxlength: 120, help: "Matches ignore case." },
+      { name: "value", label: "Tag", value: "", optional: true, maxlength: 40, help: ruleValueHelp("archive_title") },
+    ],
+    async save(changes) {
+      const kind = changes.kind || "archive_title";
+      const pattern = String(changes.pattern ?? "").trim();
+      const value = kind === "tag_title" ? String(changes.value ?? "").trim() : "";
+      if (!pattern) return "Enter a phrase.";
+      if (kind === "tag_title" && !value) return "Enter the tag to add.";
+      const rule = { kind, pattern, value };
+      const result = await createRule({ ...rule, name: autoRuleName(rule) });
+      if (result.error) return result.error;
+      added = result.rule.id;
+      showSnackbar("Rule added.");
+      return "";
+    },
+  });
+}
+
+// an untouched name follows the rule
+function renamedRule(rule, payload) {
+  const next = { ...rule, ...payload };
+  if (rule.name === autoRuleName(rule) && autoRuleName(next) !== rule.name) payload.name = autoRuleName(next);
+  return payload;
+}
+
+function editRule(rule) {
+  if (rule.kind === "boost_company") { editRankRule(rule); return; }
+  openEditor({
+    title: "Edit rule", intro: "Changes apply from now on. Jobs it already archived stay archived.",
+    focusBack: ruleFocus(rule.id),
+    fields: [
+      { name: "kind", label: "When a title has a phrase", value: rule.kind, options: TITLE_RULE_KINDS },
+      { name: "pattern", label: "Phrase", value: rule.pattern, required: true, maxlength: 120 },
+      { name: "value", label: "Tag", value: rule.value, optional: true, maxlength: 40, help: ruleValueHelp(rule.kind) },
+    ],
+    save(changes) {
+      const kind = changes.kind ?? rule.kind;
+      if (kind === "tag_title" && !String(changes.value ?? rule.value ?? "").trim()) return Promise.resolve("Enter the tag to add.");
+      return saveRuleEdit(rule.id, renamedRule(rule, { ...changes }), { message: "Rule updated.", undone: "Rule edit undone." });
+    },
+  });
+}
+
+function editRankRule(rule) {
+  const bury = Number(rule.value) < 0;
+  openEditor({
+    title: `Edit ${rule.pattern}`, focusBack: ruleFocus(rule.id),
+    fields: [
+      { name: "pattern", label: "Company", value: rule.pattern, required: true, maxlength: 120, list: companyChoices() },
+      { name: "points", label: "Points", value: String(Math.abs(Number(rule.value) || 0)), type: "number", min: 1, max: 100, required: true, inputmode: "numeric", help: bury ? "How far it sinks, 1 to 100." : "How far it rises, 1 to 100." },
+    ],
+    save(changes) {
+      const payload = {};
+      if (changes.pattern !== undefined) payload.pattern = changes.pattern.trim();
+      if (changes.points !== undefined) {
+        const value = rankPoints(changes.points, bury);
+        if (value === null) return Promise.resolve("Points must be a whole number from 1 to 100.");
+        payload.value = String(value);
+      }
+      if (payload.pattern === "") return Promise.resolve("Enter a company.");
+      const taken = payload.pattern && rankedRule(payload.pattern, rule.id);
+      if (taken) return Promise.resolve(`${taken.pattern} is already in ${Number(taken.value) < 0 ? "Bury" : "Boost"}.`);
+      return saveRuleEdit(rule.id, renamedRule(rule, payload), { message: "Rule updated.", undone: "Rule edit undone." });
+    },
+  });
+}
+
+async function flipRankRule(rule) {
+  const value = String(-Number(rule.value));
+  const error = await saveRuleEdit(rule.id, renamedRule(rule, { value }), { message: `${rule.pattern} moved to ${Number(value) < 0 ? "Bury" : "Boost"}.`, undone: "Move undone." });
+  if (error) showSnackbar(error);
+  else ruleFocus(rule.id)();
+}
+
+// --- profile: tidy, alerts, look, data ---
+
+function tidyMarkup() {
+  const display = trackerDisplay();
+  const days = [14, 21, 30, 45, 60];
+  if (!days.includes(display.quietDays)) days.push(display.quietDays);
+  const fold = `<div class="setting-row is-stacked">${settingCopy("Fold lanes", "Keeps the board about what's still open", "tidy-fold")}<span class="fold-chips" role="group" aria-labelledby="tidy-fold-title">${BOARD_LANES.map((lane) => `<label class="fold-chip"><input type="checkbox" id="tidy-fold-${lane}" data-tidy="fold" value="${lane}"${display.fold.includes(lane) ? " checked" : ""}><span>${escapeHtml(LANE_LABELS[lane])}</span></label>`).join("")}</span></div>`;
+  return settingsSection("tidy", "Tidy", `<div class="settings-box">${[
+    selectRow({ id: "tidy-quiet", title: "Move to No reply", detail: "After this long with no next step", options: days.sort((a, b) => a - b).map((value) => [value, countLabel(value, "day")]), value: display.quietDays, data: 'data-tidy="quietDays"' }),
+    fold,
+    switchRow({ id: "tidy-fade", title: "Fade cards as they wait", detail: "Quiet applications dim on the board", checked: display.fade, data: 'data-tidy="fade"' }),
+    switchRow({ id: "tidy-stack", title: "Stack same company", checked: display.stack, data: 'data-tidy="stack"' }),
+    switchRow({ id: "tidy-empty", title: "Fold empty lanes", checked: !display.emptyLanes, data: 'data-tidy="foldEmpty"' }),
+    segmentRow({ id: "tidy-density", title: "Card density", options: DENSITIES, value: display.density, data: 'data-tidy="density"' }),
+  ].join("")}</div>`);
+}
+
+function changeTidy(control) {
+  const name = control.dataset.tidy;
+  if (name === "fold") saveTrackerDisplay({ fold: [...routeView.querySelectorAll('[data-tidy="fold"]:checked')].map((box) => box.value) });
+  else if (name === "foldEmpty") saveTrackerDisplay({ emptyLanes: !control.checked });
+  else if (name === "quietDays") saveTrackerDisplay({ quietDays: Number(control.value) });
+  else if (control.type === "checkbox") saveTrackerDisplay({ [name]: control.checked });
+  else saveTrackerDisplay({ [name]: control.value });
+}
+
+function alertsMarkup() {
+  const alerts = readAlerts(storedValue(ALERTS_KEY));
+  return settingsSection("alerts", "Alerts", `<div class="settings-box">${ALERT_KINDS.map(([kind, label]) => switchRow({ id: `alert-${kind}`, title: label, checked: alerts[kind], data: `data-alert="${kind}"` })).join("")}</div>`);
+}
+
+function saveAlert(kind, on) {
+  storeValue(ALERTS_KEY, JSON.stringify({ ...readAlerts(storedValue(ALERTS_KEY)), [kind]: on }));
+  updateNotifications();
+}
+
+function lookMarkup() {
+  const accent = readAccent(document.documentElement.dataset.accent);
+  const swatches = `<span class="swatches" role="radiogroup" aria-labelledby="look-accent-title">${ACCENTS.map(([value, label]) => `<label class="swatch" data-swatch="${value}" title="${label}"><input type="radio" id="look-accent-${value}" name="look-accent" value="${value}" data-look="accent" aria-label="${label}"${accent === value ? " checked" : ""}><span aria-hidden="true"></span></label>`).join("")}</span>`;
+  return settingsSection("look", "Look", `<div class="settings-box">${[
+    segmentRow({ id: "look-theme", title: "Theme", options: THEMES, value: readTheme(storedValue("jobseer-theme")), data: 'data-look="theme"' }),
+    `<div class="setting-row">${settingCopy("Accent", "", "look-accent")}${swatches}</div>`,
+    selectRow({ id: "look-start", title: "Start on", options: START_ROUTES, value: readStart(storedValue(START_KEY)), data: 'data-look="start"' }),
+    switchRow({ id: "look-celebrate", title: "Celebrations", detail: "Paper plane on apply, fan burst on offer", checked: storedValue(CELEBRATE_KEY) !== "off", data: 'data-look="celebrate"' }),
+    state.aiOverviewFeature ? switchRow({ id: "look-ai", title: "AI summaries", detail: "A short read on each posting", checked: storedValue(AI_SUMMARIES_KEY) !== "off", data: 'data-look="ai"' }) : "",
+  ].join("")}</div>`);
+}
+
+function applyTheme(theme) {
+  const root = document.documentElement;
+  const change = () => {
+    if (theme === "system") delete root.dataset.theme; else root.dataset.theme = theme;
+    // the browser chrome follows a forced theme too
+    for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+      meta.content = THEME_COLORS[theme === "system" ? (meta.media.includes("light") ? "light" : "dark") : theme];
+    }
+  };
+  // a crossfade, not a flash
+  if (document.startViewTransition && root.dataset.motion !== "reduce") document.startViewTransition(change);
+  else change();
+  storeValue("jobseer-theme", theme === "system" ? null : theme);
+}
+
+function changeLook(control) {
+  const name = control.dataset.look;
+  if (name === "theme") applyTheme(readTheme(control.value));
+  else if (name === "accent") {
+    document.documentElement.dataset.accent = readAccent(control.value);
+    storeValue("jobseer-accent", readAccent(control.value));
+  } else if (name === "start") storeValue(START_KEY, readStart(control.value) === "/inbox" ? null : readStart(control.value));
+  else if (name === "celebrate") storeValue(CELEBRATE_KEY, control.checked ? null : "off");
+  else if (name === "ai") {
+    storeValue(AI_SUMMARIES_KEY, control.checked ? null : "off");
+    state.aiOverviewEnabled = state.aiOverviewFeature && control.checked;
+  }
+}
+
+function dataMarkup() {
+  return settingsSection("data", "Data", `<div class="settings-box">${[
+    actionRow({ title: "Import LinkedIn connections", detail: "Shows who you know at each company", icon: icons.upload, data: "data-import-linkedin" }),
+    actionRow({ title: "Export applications", detail: "Every application as a CSV", icon: icons.download, data: "data-profile-export-tracker" }),
+    state.quickFillEnabled ? actionRow({ title: "Back up profile", detail: "Details, resumes, answers and stories as JSON", icon: icons.download, data: "data-you-export" }) : "",
+    state.quickFillEnabled ? actionRow({ title: "Restore profile", detail: "From a JSON backup", icon: icons.upload, data: "data-you-import" }) : "",
+  ].join("")}</div>${LINKEDIN_INPUT}<input id="profile-json" type="file" accept="application/json,.json" hidden>`);
+}
+
+async function exportAllApplications() {
+  if (!state.trackerData) await loadTrackerData({ background: true });
+  if (!state.trackerData) { showSnackbar(state.trackerError || "Couldn't load applications."); return; }
+  exportTrackerCsv(state.trackerData.applications || []);
+}
+
+async function importConnections(file) {
+  if (!file) return;
+  if (!state.companiesData?.companies) await loadCompanies("");
+  if (!state.companiesData?.companies) { showSnackbar(state.companiesError || "Couldn't load companies."); return; }
+  importLinkedInCsv(file);
+}
+
+// --- profile: page ---
+
+function profileNavMarkup(ids) {
+  const links = ids.map((id) => {
+    const [, label, icon] = PROFILE_SECTIONS.find(([key]) => key === id);
+    return `<li><a class="settings-nav-item interactive" href="/profile#${id}" data-settings-jump="${id}">${icons[icon]}<span>${label}</span></a></li>`;
+  }).join("");
+  return `<nav class="settings-nav" aria-label="Profile sections" data-ids="${ids.join(" ")}"><ul>${links}</ul></nav>`;
+}
+
+function markSettingsNav(id) {
+  for (const link of routeView.querySelectorAll("[data-settings-jump]")) {
+    if (link.dataset.settingsJump !== id) { link.removeAttribute("aria-current"); continue; }
+    link.setAttribute("aria-current", "true");
+    // the phone strip scrolls sideways, so keep the current one in view
+    const strip = link.closest(".settings-nav");
+    if (strip && strip.scrollWidth > strip.clientWidth) {
+      const left = link.offsetLeft - (strip.clientWidth - link.offsetWidth) / 2;
+      strip.scrollTo({ left: Math.max(0, left), behavior: document.documentElement.dataset.motion === "reduce" ? "auto" : "smooth" });
+    }
+  }
+}
+
+// sections come and go with features
+function syncProfileNav() {
+  const page = routeView.querySelector(".settings-page");
+  if (!page) return;
+  const ids = [...page.querySelectorAll("[data-settings-section]")].map((section) => section.id);
+  const nav = page.querySelector(".settings-nav");
+  if (nav?.dataset.ids === ids.join(" ")) return;
+  if (nav) nav.outerHTML = profileNavMarkup(ids);
+  else page.querySelector(".settings-column")?.insertAdjacentHTML("beforebegin", profileNavMarkup(ids));
+  const id = ids.includes(settingsPin) ? settingsPin : currentSetting();
+  if (id) markSettingsNav(id);
+}
+
+// a jump owns the highlight until the reader scrolls on their own
+let settingsPin = "";
+let settingsSpyFrame = 0;
+
+function jumpToSetting(id, { smooth = true } = {}) {
+  const section = document.getElementById(id);
+  if (!section?.matches("[data-settings-section]")) return;
+  settingsPin = id;
+  markSettingsNav(id);
+  section.scrollIntoView({ block: "start", behavior: smooth && document.documentElement.dataset.motion !== "reduce" ? "smooth" : "auto" });
+  history.replaceState(history.state, "", `/profile#${id}`);
+  section.querySelector(".settings-heading, h2")?.focus({ preventScroll: true });
+}
+
+function currentSetting() {
+  const sections = [...routeView.querySelectorAll("[data-settings-section]")];
+  if (!sections.length) return "";
+  const line = routeView.getBoundingClientRect().top + 120;
+  let current = sections[0];
+  for (const section of sections) if (section.getBoundingClientRect().top <= line) current = section;
+  // the last short sections never reach the line
+  if (routeView.scrollTop > 0 && routeView.scrollTop + routeView.clientHeight >= routeView.scrollHeight - 2) current = sections.at(-1);
+  return current.id;
+}
+
+function spySettings() {
+  settingsSpyFrame = 0;
+  if (settingsPin || routeRoot() !== "profile") return;
+  const id = currentSetting();
+  if (id && !routeView.querySelector(`[data-settings-jump="${id}"][aria-current]`)) markSettingsNav(id);
+}
+
+routeView.addEventListener("scroll", () => {
+  if (!settingsSpyFrame && routeRoot() === "profile") settingsSpyFrame = requestAnimationFrame(spySettings);
+}, { passive: true });
+
+// a deep link waits for its section
+function consumeProfileHash() {
+  const id = state.profileHashPending;
+  if (!id || !document.getElementById(id)?.matches("[data-settings-section]")) return;
+  state.profileHashPending = "";
+  requestAnimationFrame(() => { jumpToSetting(id, { smooth: false }); holdSetting(id); });
+}
+
+// sections above a deep link still load, so keep it in place until the reader moves
+const settingHold = { id: "", until: 0, observer: null };
+
+function holdSetting(id, until = performance.now() + 3000) {
+  releaseSettingHold();
+  const column = routeView.querySelector(".settings-column");
+  if (!column || typeof ResizeObserver !== "function" || performance.now() > until) return;
+  settingHold.id = id;
+  settingHold.until = until;
+  settingHold.observer = new ResizeObserver(() => {
+    const section = document.getElementById(settingHold.id);
+    if (!section || routeRoot() !== "profile" || performance.now() > settingHold.until) { releaseSettingHold(); return; }
+    section.scrollIntoView({ block: "start" });
+  });
+  settingHold.observer.observe(column);
+}
+
+function releaseSettingHold() {
+  settingHold.observer?.disconnect();
+  settingHold.observer = null;
+  settingHold.id = "";
+}
+
+for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+  routeView.addEventListener(type, () => { releaseSettingHold(); settingsPin = ""; }, { passive: true });
+}
+
+// partial, so a save elsewhere keeps the editor and its focus
+function refreshProfile() {
+  const kept = companyFocusPath();
+  const ranking = document.querySelector("#ranking");
+  if (ranking) ranking.outerHTML = rankingMarkup();
+  renderProfileYou();
+  syncProfileNav();
+  restoreCompanyFocus(kept);
+  consumeProfileHash();
 }
 
 function renderProfile({ focus = false } = {}) {
   document.title = "Profile · JobSeer";
+  const page = routeView.querySelector(":scope > .settings-page");
+  if (page && !focus && Boolean(page.querySelector("#you")) === state.quickFillEnabled) { refreshProfile(); return; }
+  // a fresh load or back/forward has no focus flag but still names a section
+  if (focus || !page) state.profileHashPending = decodeURIComponent(window.location.hash.slice(1));
   const kept = focus ? null : companyFocusPath();
-  routeView.innerHTML = profileMarkup();
-  if (focus) document.querySelector("#profile-title")?.focus({ preventScroll: true });
-  else restoreCompanyFocus(kept);
+  const you = state.quickFillEnabled ? `<section class="settings-section you-section" id="you" aria-labelledby="you-heading" data-settings-section><h2 class="visually-hidden" id="you-heading" tabindex="-1">You</h2><div class="you-surface" id="profile-quick-fill">${youMarkup()}</div></section>` : "";
+  routeView.innerHTML = `<section class="settings-page profile-page" aria-labelledby="profile-title"><h1 class="visually-hidden" id="profile-title" tabindex="-1">Profile</h1><div class="settings-column">${you}${scanMarkup(scan.view())}${rankingMarkup()}${tidyMarkup()}${alertsMarkup()}${lookMarkup()}${dataMarkup()}</div></section>`;
+  const surface = document.querySelector("#profile-quick-fill");
+  if (surface) bindQuickFillSurface(surface);
+  if (focus) settingsPin = "";
+  syncProfileNav();
+  // the old column went with the old markup
+  if (settingHold.id) holdSetting(settingHold.id, settingHold.until);
+  if (!focus) restoreCompanyFocus(kept);
+  else if (!document.getElementById(state.profileHashPending)?.matches("[data-settings-section]")) document.querySelector("#profile-title")?.focus({ preventScroll: true });
+  consumeProfileHash();
   openScan();
 }
 
+routeView.addEventListener("click", (event) => {
+  if (routeRoot() !== "profile") return;
+  const target = event.target;
+  const jump = target.closest("[data-settings-jump]");
+  if (jump) { event.preventDefault(); jumpToSetting(jump.dataset.settingsJump); return; }
+  const copy = target.closest("[data-you-copy]");
+  if (copy) { copyYouField(copy); return; }
+  if (target.closest("[data-you-edit]")) { setProfileEdit(true); return; }
+  if (target.closest("[data-you-done]")) { setProfileEdit(false); return; }
+  if (target.closest("[data-you-retry]")) { state.quickFillError = ""; renderProfileYou(); loadQuickFillData(); return; }
+  const add = target.closest("[data-you-add]");
+  if (add) { addFromProfile(add.dataset.youAdd); return; }
+  const open = target.closest("[data-you-open]");
+  if (open) { openFromProfile(open.closest(".profile-item")); return; }
+  const rank = target.closest("[data-rank-add]");
+  if (rank) { addRankRule(rank.dataset.rankAdd === "bury"); return; }
+  if (target.closest("[data-rule-add]")) { addTitleRule(); return; }
+  const remove = target.closest("[data-rule-remove]");
+  if (remove) {
+    const rule = (state.rules || []).find((item) => String(item.id) === remove.dataset.ruleRemove);
+    if (rule) deleteRule(rule);
+    return;
+  }
+  if (target.closest("[data-profile-export-tracker]")) { exportAllApplications(); return; }
+  if (target.closest("[data-you-export]")) { exportQuickFillProfile(); return; }
+  if (target.closest("[data-you-import]")) document.querySelector("#profile-json")?.click();
+});
+
+routeView.addEventListener("change", (event) => {
+  if (routeRoot() !== "profile") return;
+  const control = event.target;
+  if (control.matches("[data-tidy]")) changeTidy(control);
+  else if (control.matches("[data-alert]")) saveAlert(control.dataset.alert, control.checked);
+  else if (control.matches("[data-look]")) changeLook(control);
+  else if (control.id === "profile-json" && control.files?.[0]) {
+    const [file] = control.files;
+    control.value = "";
+    importQuickFillProfile(file);
+  }
+});
+
 // --- manual scan ---
+
+// the sidebar's scan line: running now, the next scheduled run, or the last one
+const scanFooter = document.querySelector("#scan-footer");
+let scanFooterTimer = 0;
+
+async function refreshScanFooter() {
+  clearTimeout(scanFooterTimer);
+  if (!scanFooter || !state.scanEnabled || document.hidden) return;
+  let data = null;
+  try {
+    const response = await fetch("/api/v1/scan-runs", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (response.ok) data = await response.json();
+  } catch {}
+  paintScanFooter(data);
+  scanFooterTimer = setTimeout(refreshScanFooter, data?.running ? 15000 : 60000);
+}
+
+function paintScanFooter(data) {
+  const now = Date.now();
+  const next = Date.parse(data?.next_scheduled_at || "");
+  const last = Date.parse((data?.runs || []).find((run) => run.state !== "running" && run.finished_at)?.finished_at || "");
+  // agoShort measures a gap, so next-scan time is the gap from now to then
+  const [text, label] = data?.running ? ["Scanning", "Scan running"]
+    : next > now ? [`in ${agoShort(now, next)}`, `Next scan in ${agoShort(now, next)}`]
+    : last ? [`${agoShort(last, now)} ago`, `Last scan ${agoShort(last, now)} ago`]
+    : ["", ""];
+  scanFooter.hidden = !text;
+  scanFooter.toggleAttribute("data-running", Boolean(data?.running));
+  scanFooter.querySelector("#scan-footer-text").textContent = text;
+  scanFooter.setAttribute("aria-label", label);
+  scanFooter.title = label;
+}
 
 const scan = createScanController({
   fetchEnabled: async () => {
@@ -1847,7 +3723,7 @@ const scan = createScanController({
     const body = [202, 429].includes(response.status) ? await response.json().catch(() => ({})) : {};
     return { status: response.status, retryAfter: response.headers.get("Retry-After"), retryAfterBody: body.retry_after, runId: body.run?.id };
   },
-  onChange: () => paintScan(),
+  onChange: () => { paintScan(); if (scan.view().running !== scanFooter?.hasAttribute("data-running")) refreshScanFooter(); },
   announce: (message) => announce(message),
   isOpen: () => routeRoot() === "profile",
 });
@@ -1869,17 +3745,29 @@ function closeScan() {
 function paintScan() {
   if (routeRoot() !== "profile") return;
   const html = scanMarkup(scan.view());
-  const host = document.querySelector("#scan-section");
-  const held = host?.contains(document.activeElement) ? document.activeElement.getAttributeNames().find((name) => name.startsWith("data-scan-")) : null;
+  const host = document.querySelector("#scan");
+  const active = host?.contains(document.activeElement) ? document.activeElement : null;
+  const held = active?.getAttributeNames().find((name) => name.startsWith("data-scan-")) || null;
+  const heldId = active?.id || "";
   if (host) {
     if (html) host.outerHTML = html; else host.remove();
-  } else if (html) document.querySelector(".profile-heading")?.insertAdjacentHTML("afterend", html);
+  } else if (html) {
+    const you = document.querySelector("#you");
+    if (you) you.insertAdjacentHTML("afterend", html);
+    else document.querySelector(".settings-column")?.insertAdjacentHTML("afterbegin", html);
+  }
+  syncProfileNav();
+  consumeProfileHash();
   const wanted = { confirm: "[data-scan-confirm]", start: "[data-scan-start]" }[scan.consumeFocus()] || (held && `[${held}]`);
-  if (!wanted) return;
+  if (!wanted) {
+    // a repaint keeps the heading a deep link focused
+    if (heldId && document.activeElement === document.body) document.getElementById(heldId)?.focus({ preventScroll: true });
+    return;
+  }
   // a disabled button cannot hold focus
-  const usable = (selector) => { const node = document.querySelector(`#scan-section ${selector}`); return Boolean(node) && !node.disabled; };
+  const usable = (selector) => { const node = document.querySelector(`#scan ${selector}`); return Boolean(node) && !node.disabled; };
   const target = focusTarget(wanted, usable);
-  if (target) document.querySelector(`#scan-section ${target}`).focus({ preventScroll: true });
+  if (target) document.querySelector(`#scan ${target}`).focus({ preventScroll: true });
 }
 
 routeView.addEventListener("click", (event) => {
@@ -1907,23 +3795,6 @@ async function loadRules() {
     state.rulesLoading = false;
     if (routeRoot() === "profile") renderProfile();
   }
-}
-
-async function submitRule(form) {
-  const payload = Object.fromEntries(new FormData(form));
-  try {
-    const response = await fetch("/api/v1/rules", {
-      method: "POST", credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrf, Accept: "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "The rule could not be saved.");
-    jobsWriteLanded();
-    state.rules = [...(state.rules || []), (await response.json()).rule];
-    form.reset(); renderProfile();
-    state.loaded = false; await loadInbox();
-    showSnackbar("Rule added.");
-  } catch (error) { showSnackbar(error instanceof Error ? error.message : "The rule could not be saved."); }
 }
 
 async function toggleRule(id, enabled) {
@@ -1960,7 +3831,16 @@ async function undoRuleAction(id) {
 // --- rules ---
 
 function ruleFocus(id) {
-  return recordFocus(`.rule-card[data-rule-id="${id}"]`, "#rules-title");
+  return recordFocus(`:is(.rule-row, .rank-chip)[data-rule-id="${id}"]`, "#ranking-heading");
+}
+
+// next in its own group, else that group's add button
+function ruleRemovalFocus(rule) {
+  const { boosts, buries, rows } = rankRules(state.rules || []);
+  const chip = rule.kind === "boost_company";
+  const bury = chip && Number(rule.value) < 0;
+  const group = chip ? (bury ? buries : boosts) : rows;
+  return focusAfterRemoval(group.map((item) => String(item.id)), [String(rule.id)], chip ? ".rank-chip" : ".rule-row", "data-rule-id", chip ? `#rank-add-${bury ? "bury" : "boost"}` : "#rule-add");
 }
 
 function placeRule(rule) {
@@ -1968,20 +3848,6 @@ function placeRule(rule) {
   const index = list.findIndex((item) => item.id === rule.id);
   if (index >= 0) list[index] = rule;
   if (routeRoot() === "profile") renderProfile();
-}
-
-function editRule(rule) {
-  openEditor({
-    title: `Edit ${rule.name}`, intro: "Changes apply from now on. Jobs it already archived stay archived.",
-    focusBack: ruleFocus(rule.id),
-    fields: [
-      { name: "name", label: "Name", value: rule.name, required: true, maxlength: 120 },
-      { name: "kind", label: "Action", value: rule.kind, options: RULE_KINDS },
-      { name: "pattern", label: "Contains", value: rule.pattern, required: true, maxlength: 120 },
-      { name: "value", label: "Tag or points", value: rule.value, optional: true, maxlength: 40, help: ruleValueHelp(rule.kind) },
-    ],
-    save: (changes) => saveRuleEdit(rule.id, changes, { message: "Rule updated.", undone: "Rule edit undone." }),
-  });
 }
 
 // undo sends the old rule back
@@ -2009,11 +3875,13 @@ async function saveRuleEdit(id, payload, { message = "", undone = "", offer = tr
 
 async function saveRuleOrder(order, before, rule, { offer = true } = {}) {
   const byId = new Map((state.rules || []).map((item) => [item.id, item]));
-  const position = order.indexOf(rule.id) + 1;
+  // chips and rows count apart
+  const group = order.filter((id) => (byId.get(id)?.kind === "boost_company") === (rule.kind === "boost_company"));
+  const position = group.indexOf(rule.id) + 1;
   state.rules = order.map((id) => byId.get(id)).filter(Boolean);
   renderProfile();
   ruleFocus(rule.id)();
-  announce(`${rule.name} moved to position ${position} of ${order.length}.`);
+  announce(`${rule.name} moved to position ${position} of ${group.length}.`);
   // a stale tab gets a 409
   const { status, body, error } = await companyWrite("/api/v1/rules/order", { method: "PUT", body: JSON.stringify({ ids: order, expected_revision: state.rulesOrderRevision }) }, "Couldn't reorder the rules.");
   if (error) {
@@ -2034,7 +3902,7 @@ async function saveRuleOrder(order, before, rule, { offer = true } = {}) {
 
 function moveRule(c, to) {
   const before = (state.rules || []).map((item) => item.id);
-  const order = moveId(before, c.rule.id, to);
+  const order = rowOrder(state.rules || [], c.rule.id, to);
   if (order.join() !== before.join()) saveRuleOrder(order, before, c.rule);
 }
 
@@ -2042,8 +3910,8 @@ async function deleteRule(rule) {
   const list = state.rules || [];
   const index = list.findIndex((item) => item.id === rule.id);
   if (index < 0) return;
-  // carrel: next card, else previous
-  const focus = focusAfterRemoval(list.map((item) => String(item.id)), [String(rule.id)], ".rule-card", "data-rule-id", "#rule-form input[name='name']");
+  // carrel: next in the group, else previous
+  const focus = ruleRemovalFocus(rule);
   list.splice(index, 1);
   renderProfile();
   focus();
@@ -2059,7 +3927,7 @@ async function deleteRule(rule) {
     return;
   }
   jobsWriteLanded();
-  offerUndoSnackbar(`${rule.name} deleted.`, [`rule:${rule.id}`, "rules-order"], () => restoreRule(rule));
+  offerUndoSnackbar(rule.kind === "boost_company" ? `${rule.pattern} removed.` : "Rule deleted.", [`rule:${rule.id}`, "rules-order"], () => restoreRule(rule));
 }
 
 async function restoreRule(rule) {
@@ -2071,12 +3939,13 @@ async function restoreRule(rule) {
   await loadRules();
   if (document.activeElement === document.body || !routeView.contains(document.activeElement)) ruleFocus(rule.id)();
   jobsWriteLanded();
-  showSnackbar(`${rule.name} restored.`);
+  showSnackbar(rule.kind === "boost_company" ? `${rule.pattern} restored.` : "Rule restored.");
 }
 
 async function loadCompanies(name = companyNameFromRoute()) {
   // a write landed mid load
   if (state.companiesLoading) { state.companiesReload = true; return; }
+  state.peopleEpoch += 1;
   state.companiesLoading = true; state.companiesError = ""; state.companyLoadedName = name;
   const timer = setTimeout(() => { state.companiesShowLoader = true; if (routeRoot() === "companies") renderCompanies(); }, 300);
   try {
@@ -2243,20 +4112,186 @@ async function writeTrackerStatus(key, job, tracked, status) {
   }
 }
 
+// --- finish flourishes ---
+
+trackPresses();
+
+const motionReduced = () => document.documentElement.dataset.motion === "reduce";
+const EASE_OUT = "cubic-bezier(.23, 1, .32, 1)";
+
+// starts under the finger, else on the focused control, else on the job itself
+function effectOrigin(key = "") {
+  const press = pressPoint();
+  if (press) return press;
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active !== document.body && active.getClientRects().length) return centerOf(active);
+  const node = key ? [...document.querySelectorAll("[data-job-key], [data-tracker-key]")].find((item) => (item.dataset.jobKey || item.dataset.trackerKey) === key && item.getClientRects().length) : null;
+  return node ? centerOf(node) : { x: innerWidth / 2, y: innerHeight / 2 };
+}
+
+// a nav icon on screen, or nothing while its bar is hidden
+function navIcon(name) {
+  const icon = document.querySelector(`.nav-item[data-nav="${name}"] svg`);
+  return icon?.getClientRects().length ? icon : null;
+}
+
+// a first application gets a paper plane into the tracker, an offer a fan burst
+function celebrate(status, previous, origin) {
+  if (!origin || storedValue(CELEBRATE_KEY) === "off") return;
+  const before = [previous].flat();
+  if (status === "applied" && before.some((value) => !TRACKED_STATUSES.has(value))) {
+    const target = navIcon("tracker");
+    if (motionReduced()) { tint(target?.closest(".nav-item")); return; }
+    flyPlane({ from: origin, to: target ? centerOf(target) : { x: innerWidth - 32, y: -32 }, markup: icons.send, onLand: () => tick(target) });
+  } else if (status === "offer" && before.some((value) => value !== "offer")) {
+    if (motionReduced()) glowAt({ at: origin }); else burstFan({ at: origin });
+  }
+}
+
+// the badge waits for the logo flying into it
+function holdQueueCount() {
+  queueCountHeld += 1;
+  let held = true;
+  const release = () => {
+    if (!held) return;
+    held = false;
+    queueCountHeld -= 1;
+    updateQueueCount();
+  };
+  setTimeout(release, 1500);
+  return release;
+}
+
+function rowIdentity(node) {
+  if (node.dataset.jobKey) return node.dataset.jobKey;
+  if (node.classList.contains("new-divider")) return node.classList.contains("seen") ? "seen-divider" : "new-divider";
+  return "";
+}
+
+// where the inbox rows sat before a decision repaints the list
+function listSnapshot(keys, status) {
+  const layer = document.querySelector("#job-list-layer");
+  if (!layer || routeRoot() !== "inbox") return null;
+  const rows = new Map();
+  for (const node of layer.children) {
+    const id = rowIdentity(node);
+    if (id) rows.set(id, { node, top: node.getBoundingClientRect().top });
+  }
+  const view = document.querySelector("#job-viewport")?.getBoundingClientRect();
+  const shown = (box) => box.width > 0 && view && box.top >= view.top && box.bottom <= view.bottom;
+  const logos = keys.map((key) => rows.get(key)?.node.querySelector(".job-logo")).filter(Boolean)
+    .map((logo) => ({ logo, box: logo.getBoundingClientRect() })).filter(({ box }) => shown(box));
+  const pane = document.querySelector("#inbox-reading-pane");
+  const paneLogo = keys.includes(pane?.dataset.jobKey) ? pane.querySelector(".detail-company-logo") : null;
+  if (!logos.length && paneLogo?.getClientRects().length) logos.push({ logo: paneLogo, box: paneLogo.getBoundingClientRect() });
+  const flying = status === "queued" && !motionReduced() && logos.length > 0 && Boolean(navIcon("queue"));
+  return { keys, rows, logos, release: flying ? holdQueueCount() : null };
+}
+
+// rows that left slide off, the rest close the gap, a queued logo flies home
+function playDecision(before, status) {
+  if (!before) return;
+  const reduce = motionReduced();
+  const layer = document.querySelector("#job-list-layer");
+  const now = new Map(layer ? [...layer.children].map((node) => [rowIdentity(node), node]) : []);
+  const slots = [];
+  for (const key of layer ? before.keys : []) {
+    const old = before.rows.get(key);
+    if (!old || now.has(key)) continue;
+    const ghost = old.node;
+    for (const name of ["data-offset", "data-job-key", "aria-current", "role"]) ghost.removeAttribute(name);
+    ghost.tabIndex = -1;
+    ghost.inert = true;
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.classList.add("row-ghost");
+    ghost.classList.toggle("is-lifting", Boolean(before.release));
+    // under the rest, so rows closing the gap draw over it
+    layer.prepend(ghost);
+    const box = ghost.getBoundingClientRect();
+    const shift = `${old.top - box.top}px`;
+    slots.push([old.top, old.top + box.height]);
+    const away = reduce ? 0 : status === "queued" ? -24 : 24;
+    ghost.animate([{ translate: `0 ${shift}` }, { translate: `${away}px ${shift}` }], { duration: 160, easing: EASE_OUT, fill: "forwards" });
+    const exit = ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: "linear", fill: "forwards" });
+    const drop = () => ghost.remove();
+    exit.finished.then(drop, drop);
+  }
+  // the rest close the gap on a spring, starting as the ghost thins out.
+  // reduced motion skips the travel and cross-fades whatever lands on a ghost
+  const close = springCurve(0.3);
+  for (const [id, node] of now) {
+    const old = before.rows.get(id);
+    const box = node.getBoundingClientRect();
+    const shift = old ? old.top - box.top : 0;
+    if (Math.abs(shift) < 1) continue;
+    if (!reduce) node.animate([{ translate: `0 ${shift}px` }, { translate: "0 0" }], { ...close, delay: 70, fill: "backwards" });
+    else if (slots.some(([top, bottom]) => box.top < bottom && box.bottom > top)) node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "linear", fill: "backwards" });
+  }
+  if (status === "queued") {
+    const badge = document.querySelector("#queue-count");
+    const count = () => (badge && !badge.hidden && badge.getClientRects().length ? badge : null);
+    const ring = () => tick(count() || navIcon("queue"));
+    if (!before.release) { ring(); return; }
+    // drops into the count it bumps, or the icon while the queue is empty
+    const target = count() || navIcon("queue");
+    let landed = false;
+    const land = () => {
+      if (landed) return;
+      landed = true;
+      before.release();
+      ring();
+    };
+    // the loaded logo itself flies, a fresh copy would blink while its image reloads
+    before.logos.slice(0, 3).forEach(({ logo, box }, index) => {
+      const launch = () => {
+        logo.replaceWith(logo.cloneNode(true));
+        flyLogo({ clone: logo, box, to: target, onLand: land });
+      };
+      if (index) setTimeout(launch, index * 40); else launch();
+    });
+  } else if (status === "saved") {
+    const tab = document.querySelector('[data-status-tab="saved"]');
+    if (!tab?.getClientRects().length) return;
+    dropRibbon(tab.querySelector("svg"));
+    tick(tab.querySelector(".count"));
+  }
+}
+
+// the saved tab's bookmark fills top down and drops into place, then lets go
+function dropRibbon(svg) {
+  const outline = svg?.querySelector("path");
+  if (!outline) return;
+  const fill = outline.cloneNode();
+  fill.setAttribute("class", "ribbon-fill");
+  svg.prepend(fill);
+  const reduce = motionReduced();
+  const frames = reduce
+    ? [{ opacity: 0 }, { opacity: 1, offset: .2 }, { opacity: 1, offset: .7 }, { opacity: 0 }]
+    : [{ clipPath: "inset(0 0 100% 0)", easing: EASE_OUT }, { clipPath: "inset(0 0 0% 0)", offset: .2 }, { clipPath: "inset(0 0 0% 0)", opacity: 1, offset: .7 }, { clipPath: "inset(0 0 0% 0)", opacity: 0 }];
+  const run = fill.animate(frames, { duration: 900 });
+  if (!reduce) svg.animate([{ translate: "0 -2px" }, { translate: "0 0" }], { duration: 180, easing: EASE_OUT });
+  const done = () => fill.remove();
+  run.finished.then(done, done);
+}
+
 async function setTrackerStatus(key, status, { offerUndo = true, fallback = null, afterSave = null, onFail = null, undo = null, undoKeys = null } = {}) {
   const tracked = state.trackerData?.applications?.find((item) => item.dedupe_key === key);
   const job = state.jobs.find((item) => item.dedupe_key === key) || tracked || fallback;
   if (!job || job.status === status || state.statusSaving.has(key)) return;
   const previous = job.status;
+  const origin = offerUndo ? effectOrigin(key) : null;
   state.statusSaving.add(key);
   job.status = status;
   if (tracked) tracked.status = status;
   if (routeRoot() === "tracker") renderTracker();
   if (routeRoot() === "inbox") renderSelectedJob();
+  if (routeRoot() === "queue" && !state.applySession) renderQueue();
+  celebrate(status, previous, origin);
   const settle = () => {
     state.statusSaving.delete(key);
     if (routeRoot() === "tracker") renderTracker();
     if (routeRoot() === "inbox") renderSelectedJob();
+    if (routeRoot() === "queue" && !state.applySession) renderQueue();
   };
   try {
     await writeTrackerStatus(key, job, tracked, status);
@@ -2272,8 +4307,8 @@ async function setTrackerStatus(key, status, { offerUndo = true, fallback = null
   const placed = afterSave ? await afterSave().then(() => true, () => false) : true;
   await loadTrackerData({ background: true });
   settle();
-  const offBoard = routeRoot() === "tracker" && state.trackerView === "board" && !boardStatuses.includes(job.status);
-  const moved = `Moved to ${statusLabel(job.status)}${offBoard ? ", off the board" : ""}`;
+  const offBoard = routeRoot() === "tracker" && !boardStatuses.includes(job.status);
+  const moved = job.status === "archived" ? "Archived" : `Moved to ${statusLabel(job.status)}${offBoard ? ", off the tracker" : ""}`;
   const message = job.status === "archived" && status === "queued" ? "Posting closed; it cannot be queued." : placed ? `${moved}.` : `${moved}, but couldn't save its position.`;
   const plainUndo = () => setTrackerStatus(key, previous, { offerUndo: false, fallback: job });
   // closed postings leave both lists
@@ -2281,36 +4316,11 @@ async function setTrackerStatus(key, status, { offerUndo = true, fallback = null
   else showSnackbar(message);
 }
 
-async function submitInterview(form) {
-  const data = new FormData(form);
-  const start = new Date(String(data.get("starts_at") || ""));
-  const endValue = String(data.get("ends_at") || "");
-  const end = endValue ? new Date(endValue) : null;
-  if (Number.isNaN(start.valueOf()) || (end && Number.isNaN(end.valueOf()))) {
-    showSnackbar("Enter a valid interview date and time."); return;
-  }
-  try {
-    const response = await fetch("/api/v1/interviews", {
-      method: "POST", credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrf, Accept: "application/json" },
-      body: JSON.stringify({
-        dedupe_key: data.get("dedupe_key"), starts_at: start.toISOString(),
-        ends_at: end ? end.toISOString() : null,
-        location: data.get("location"), notes: data.get("notes"),
-      }),
-    });
-    noticeHidden(response);
-    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "The interview could not be saved.");
-    await loadTrackerData({ background: true });
-    showSnackbar("Interview added.");
-  } catch (error) { showSnackbar(error instanceof Error ? error.message : "The interview could not be saved."); }
-}
-
-function exportTrackerCsv() {
+function exportTrackerCsv(applications = trackerApplications()) {
   const quote = (value) => `"${String(value ?? "").replace(/"/g, '""')}"`;
   const header = ["Company", "Role", "Status", "Applied date", "Last activity", "Next step", "Resume version", "Source"];
-  const rows = trackerApplications().map((job) => [
-    job.company, job.title, statusLabel(job.status), job.applied_at || "",
+  const rows = applications.map((job) => [
+    job.company, job.title, LANE_LABELS[trackerLane(job)], job.applied_at || "",
     job.application_updated_at || "", job.next_step || "", job.resume_name || "",
     sourceList(job).join(", "),
   ]);
@@ -2344,7 +4354,13 @@ async function saveCompanyNote(key, company, body) {
   }
   const shown = shownCompany(key);
   if (shown) shown.note = result.note;
-  if (shown && document.querySelector("#company-note-state")) document.querySelector("#company-note-state").textContent = "Saved automatically";
+  if (state.companyNoteLocal?.key === key && state.companyNoteLocal.body === result.note?.body) state.companyNoteLocal = null;
+  const note = document.querySelector("#company-note-state");
+  if (shown && note) {
+    note.textContent = "Saved";
+    clearTimeout(state.companyNoteShown);
+    state.companyNoteShown = setTimeout(() => { if (note.textContent === "Saved") note.textContent = ""; }, 2000);
+  }
 }
 
 async function settleCompanyNote(key, company) {
@@ -2378,6 +4394,7 @@ function placeCompanyNote(key, note) {
   const shown = shownCompany(key);
   if (!shown) return;
   shown.note = { ...shown.note, ...note };
+  if (state.companyNoteLocal?.key === key) state.companyNoteLocal = null;
   const field = document.querySelector("#company-note");
   if (field && field !== document.activeElement) field.value = shown.note.body || "";
 }
@@ -2472,28 +4489,25 @@ function arrangeQueue(anchorKey = "") {
   const nodes = jobs.map((job) => cards.get(job.dedupe_key));
   const active = document.activeElement;
   flip(nodes.filter((node) => !node.classList.contains("is-lifted")), () => placeNodes(list, nodes, cards.get(anchorKey) || null));
-  nodes.forEach((card, index) => {
-    card.querySelector('[data-queue-move="up"]').disabled = index === 0;
-    card.querySelector('[data-queue-move="down"]').disabled = index === nodes.length - 1;
-  });
-  if (active instanceof HTMLElement && list.contains(active) && (active !== document.activeElement || active.disabled)) {
-    const card = active.closest(".queue-card");
-    const other = active.matches("[data-queue-move]") ? card.querySelector(`[data-queue-move="${active.dataset.queueMove === "up" ? "down" : "up"}"]`) : null;
-    (active.disabled ? (other && !other.disabled ? other : card.querySelector(".queue-drag-handle")) : active).focus({ preventScroll: true });
-  }
+  // moving a node drops its focus
+  if (active instanceof HTMLElement && list.contains(active) && active !== document.activeElement) active.focus({ preventScroll: true });
 }
 
-function reorderQueue(key, targetIndex) {
+// quiet hands back the undo for a caller that offers its own
+function reorderQueue(key, targetIndex, { quiet = false } = {}) {
   const keys = queueJobs().map((job) => job.dedupe_key);
   const from = keys.indexOf(key);
   const to = Math.max(0, Math.min(keys.length - 1, targetIndex));
-  if (from < 0 || from === to) return;
+  if (from < 0 || from === to) return null;
   if (!queueSaver.busy) queueSaver.reset(keys);
   const order = moveKey(keys, key, to);
   const touched = keys.slice(Math.min(from, to), Math.max(from, to) + 1);
   applyQueueOrder(order);
   arrangeQueue(key);
-  offerMoveSnackbar(moveAnnouncement(to, order.length), "queue-move", { message: "Queue move", keys: touched, run: () => undoQueueMove(keys, touched) }, queueSaver.save(order));
+  const saved = queueSaver.save(order);
+  if (quiet) return () => undoQueueMove(keys, touched);
+  offerMoveSnackbar(moveAnnouncement(to, order.length), "queue-move", { message: "Queue move", keys: touched, run: () => undoQueueMove(keys, touched) }, saved);
+  return null;
 }
 
 // a full restore undoes later moves
@@ -2509,16 +4523,29 @@ function undoQueueMove(previous, touched) {
   queueSaver.save(order).then((error) => { if (!error) showSnackbar("Queue move undone."); }); // failures report themselves
 }
 
-async function removeFromQueue(key) {
+// out of the queue without losing it: Later keeps it here, Inbox sends it back
+function removeFromQueue(key) {
+  return moveOutOfQueue(key, "saved", "Moved to Later.");
+}
+
+function backToInbox(key) {
+  return moveOutOfQueue(key, "new", "Back in Inbox.");
+}
+
+function applyNow(key) {
+  startApplySession(queueJobs().map((job) => job.dedupe_key), { at: key });
+}
+
+async function moveOutOfQueue(key, status, message) {
   const job = state.jobs.find((candidate) => candidate.dedupe_key === key);
-  if (!job) return;
+  if (!job || job.status === status) return;
   const previous = job.status;
-  job.status = "saved";
+  job.status = status;
   renderQueue();
   try {
-    const result = await patchJob(job, "saved");
+    const result = await patchJob(job, status);
     job.status = result.status;
-    offerUndoSnackbar("Saved for later.", [key], async () => {
+    offerUndoSnackbar(message, [key], async () => {
       try { const restored = await patchJob(job, previous); job.status = restored.status; refreshJobView(); showSnackbar("Back in the queue."); }
       catch (error) { showSnackbar(error.message || "Couldn't restore the queued job."); }
     });
@@ -2644,6 +4671,7 @@ function renderJobSurface() {
   if (routeRoot() === "inbox") renderInbox();
   else if (routeRoot() === "queue" && !window.location.pathname.startsWith("/queue/session/")) renderQueue();
   else if (routeRoot() === "tracker") renderTracker();
+  else if (routeRoot() === "companies" && state.companiesData) renderCompanies();
 }
 
 // carrel: next item, else previous
@@ -2653,7 +4681,7 @@ function focusAfterRemoval(order, keys, selector, attr, fallback) {
   const next = rest[Math.min(index, rest.length - 1)];
   return () => {
     const node = next && document.querySelector(`${selector}[${attr}="${CSS.escape(next)}"]`);
-    const target = node ? (node.matches(".job-row") ? node : node.querySelector("button[data-menu-trigger]")) : null;
+    const target = node ? (node.matches(".job-row, [data-menu-trigger]") ? node : node.querySelector("button[data-menu-trigger]")) : null;
     (target || document.querySelector(fallback))?.focus({ preventScroll: true });
   };
 }
@@ -2735,38 +4763,12 @@ function sessionPathKey() {
   try { return decodeURIComponent(parts.slice(2).join("/")); } catch { return ""; }
 }
 
-function sessionElapsed() {
-  const session = state.applySession;
-  if (!session) return 0;
-  return Math.max(0, Math.floor(((session.endedAt || Date.now()) - session.startedAt) / 1000));
-}
-
-function elapsedLabel(seconds = sessionElapsed()) {
-  const minutes = Math.floor(seconds / 60);
-  const remainder = seconds % 60;
-  return `${minutes}:${String(remainder).padStart(2, "0")}`;
-}
-
-function startSessionClock() {
-  clearInterval(state.sessionTimer);
-  state.sessionTimer = setInterval(() => {
-    const timer = document.querySelector("#session-elapsed");
-    if (timer) timer.textContent = elapsedLabel();
-  }, 1000);
-}
-
-function stopSessionClock() {
-  clearInterval(state.sessionTimer);
-  state.sessionTimer = null;
-}
-
 // same session keeps its checks
 function adoptSession(row, documents = null) {
   const current = state.applySession?.id === row.id ? state.applySession : null;
   const session = Object.assign(current || { documents: [], index: 0, awaitingReturn: "", openedAt: 0, checkedKeys: new Set(), checkingKey: "", checkError: "", checks: new Map(), precheck: null }, sessionFromServer(row));
   if (documents) session.documents = documents;
   state.applySession = session;
-  if (session.endedAt) stopSessionClock(); else startSessionClock();
   return session;
 }
 
@@ -2854,57 +4856,112 @@ async function loadApplySession() {
   if (window.location.pathname.startsWith("/queue/session")) renderApplySession({ focus: true });
 }
 
-function sessionRequirements(job) {
-  const detail = state.descriptions.get(job.dedupe_key);
-  if (detail?.loading && detail.showLoader) return '<div class="session-requirements skeleton" aria-label="Loading requirements"></div>';
-  const requirements = detail?.value?.sections?.find((section) => section.key === "requirements")?.text;
-  if (!requirements) return '<p class="session-muted">No parsed requirements yet.</p>';
-  const lines = String(requirements).split(/\n+/).map((line) => line.trim().replace(/^[-*•]\s*/, "")).filter(Boolean);
-  const preview = lines.slice(0, 4).map((line) => `<li>${escapeHtml(line.length > 150 ? `${line.slice(0, 147)}…` : line)}</li>`).join("");
-  return `<div class="session-requirements"><ul>${preview}</ul><button class="text-button interactive" type="button" data-session-see-requirements>Read full requirements</button></div>`;
-}
-
-function sessionLocationFact(location) {
-  if (!location) return "";
-  const places = String(location).split(";").map((place) => place.trim()).filter(Boolean);
-  if (places.length < 2) return factItem("Location", location);
-  return `<div class="session-location-fact"><dt>Location</dt><dd><details class="session-locations"><summary>${escapeHtml(places[0])} <span>+${places.length - 1} more</span></summary><ul>${places.slice(1).map((place) => `<li>${escapeHtml(place)}</li>`).join("")}</ul></details></dd></div>`;
-}
-
 function sessionPromptMarkup(job) {
   const session = state.applySession;
-  if (recordedAs(session, job.dedupe_key) === "applied") return '<p class="session-check-state">Marked applied in this session.</p>';
+  if (recordedAs(session, job.dedupe_key) === "applied") return `<p class="session-check-state is-done">${icons.circleCheck}<span>Applied in this session.</span></p>`;
   if (!session.checkedKeys.has(job.dedupe_key)) {
     return session.checkError
-      ? `<div class="session-check-state" role="alert"><p>${escapeHtml(session.checkError)}</p><button class="tonal-button interactive" type="button" data-session-retry-check>Retry check</button></div>`
-      : '<p class="session-check-state" role="status">Checking that this posting is still open…</p>';
+      ? `<div class="session-check-state is-error" role="alert">${icons.alert}<span>${escapeHtml(session.checkError)}</span><button class="secondary-button interactive" type="button" data-session-retry-check>Retry</button></div>`
+      : `<p class="session-check-state" role="status"><span class="check-pulse" aria-hidden="true"></span><span>Checking the posting is still open…</span></p>`;
   }
-  if (session.awaitingReturn !== "prompt") return `<button class="filled-button interactive" type="button" data-session-apply ${!applicationUrl(job) ? "disabled" : ""}>${job.status === "applying" ? "Reopen application" : "Apply"}</button>`;
-  const options = (session.documents || []).map((document) => {
-    const date = document.date ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(`${document.date}T00:00:00`)) : "";
-    return `<option value="${escapeHtml(document.id)}" ${document.default ? "selected" : ""}>${escapeHtml(document.name)}${date ? `, ${escapeHtml(date)}` : ""}${document.default ? " (default)" : ""}</option>`;
+  if (session.awaitingReturn !== "prompt") return `<button class="filled-button interactive" type="button" data-session-apply ${!applicationUrl(job) ? "disabled" : ""}>${icons.external}${job.status === "applying" ? "Reopen application" : "Apply"}</button>`;
+  const documents = session.documents || [];
+  const options = documents.map((document) => {
+    const date = document.date ? new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(`${document.date}T00:00:00`)) : "";
+    return `<option value="${escapeHtml(document.id)}" ${document.default ? "selected" : ""}>${escapeHtml(document.name)}${date ? `, ${escapeHtml(date)}` : ""}</option>`;
   }).join("");
-  return `<section class="submission-prompt" aria-labelledby="submission-title"><h2 id="submission-title">Did you submit?</h2><label for="session-resume">Resume version <span>(optional)</span></label><select id="session-resume"><option value="">Not recorded</option>${options}</select><div><button class="filled-button interactive" type="button" data-session-applied>Mark applied</button><button class="tonal-button interactive" type="button" data-session-not-yet>Not yet</button><button class="text-button interactive" type="button" data-session-skip>Skip</button></div></section>`;
+  const resume = documents.length ? `<label class="resume-select">${icons.fileText}<span class="visually-hidden">Resume sent</span><select id="session-resume"><option value="">No resume recorded</option>${options}</select>${icons.chevronDown}</label>` : "";
+  return `<section class="submission-prompt" aria-labelledby="submission-title"><h2 id="submission-title" tabindex="-1">Did you submit?</h2>${resume}<div class="submission-answers"><button class="filled-button interactive" type="button" data-session-applied>${icons.check}Applied</button><button class="secondary-button interactive" type="button" data-session-not-yet>Not yet</button><button class="ghost-button interactive" type="button" data-session-closed>Posting closed</button></div></section>`;
+}
+
+// pay, term, where it came from, who you know, and whether it's still up
+function sessionFactsMarkup(job) {
+  const sources = sourceList(job);
+  const check = postingCheckMarkup(job);
+  const facts = [
+    payFact(job),
+    job.terms ? ["calendar", "Term", job.terms] : null,
+    sources.length ? ["globe", sources.length > 1 ? "Sources" : "Source", [...new Set(sources.map(sourceName))].join(", ")] : null,
+    job.connections_count ? ["users", "Connections", new Intl.NumberFormat().format(job.connections_count)] : null,
+  ].filter(Boolean);
+  if (!facts.length && !check) return "";
+  return `<ul class="dossier-facts session-facts">${facts.map(([icon, label, value]) => `<li title="${label}">${icons[icon]}<span class="visually-hidden">${label}: </span>${escapeHtml(value)}</li>`).join("")}${check ? `<li>${check}</li>` : ""}</ul>`;
 }
 
 function applySessionMarkup(job) {
   const session = state.applySession;
-  const progress = `${session.index + 1} of ${session.keys.length}`;
-  const quickFill = state.quickFillEnabled
-    ? `<aside class="session-quick-fill" id="session-quick-fill" aria-label="Quick-fill">${state.quickFillProfile ? quickFillInnerMarkup({ embedded: true }) : '<p class="session-muted">Loading Quick-fill…</p>'}</aside>`
-    : `<aside class="session-review" id="session-posting-review" aria-label="Posting review"><h2>Posting review</h2>${overviewMarkup(job)}${atGlanceMarkup(job)}${descriptionMarkup(job, { compact: true })}</aside>`;
-  const siteWarning = job.nonpublic_site ? `<p class="company-warning"><span aria-hidden="true">!</span>${job.public_apply_url ? "Apply opens the verified public posting." : "No public apply link verified. Find this role on the employer’s public careers site."}</p>` : "";
-  const uncertain = job.liveness_status === "unknown" ? `<p class="company-warning"><span aria-hidden="true">?</span>Couldn’t confirm this posting is open: ${escapeHtml(job.liveness_evidence || "the provider did not respond")}. Check before submitting.</p>` : "";
-  return `<section class="apply-session${state.quickFillEnabled ? "" : " apply-session--review"}" aria-labelledby="session-job-title"><header class="session-header"><div><strong>${escapeHtml(progress)}</strong><span id="session-elapsed">${elapsedLabel()}</span><span id="session-precheck" role="status">${escapeHtml(precheckLabel(session))}</span></div><div><button class="text-button interactive" type="button" data-session-previous ${session.index === 0 ? "disabled" : ""}>Previous</button>${recordedAs(session, job.dedupe_key) ? '<button class="text-button interactive" type="button" data-session-next>Next</button>' : '<button class="text-button interactive" type="button" data-session-skip>Skip</button>'}${recordedAs(session, job.dedupe_key) === "applied" ? "" : '<button class="text-button interactive" type="button" data-session-save-later>Save for later</button><button class="text-button interactive" type="button" data-session-remove>Remove</button>'}<button class="text-button interactive" type="button" data-session-end>End session</button></div></header><div class="session-columns"><main class="session-job"><div class="session-identity">${companyLogoMarkup(job.company, "detail-company-logo")}<div><p class="session-company">${escapeHtml(job.company)}</p><h1 id="session-job-title" tabindex="-1">${escapeHtml(job.title)}</h1></div></div><dl class="session-facts">${sessionLocationFact(job.location)}${factItem("Pay", queuePayValue(job))}${factItem("Term", job.terms)}${factItem("Deadline", deadlineLabel(job.deadline))}${factItem("Posted", formatDate(job.first_seen))}</dl>${siteWarning}${uncertain}<div class="session-primary-action">${sessionPromptMarkup(job)}</div><section><h2>Requirements preview</h2>${sessionRequirements(job)}</section>${state.quickFillEnabled ? overviewMarkup(job) + descriptionMarkup(job, { compact: true }) : ""}</main>${quickFill}</div></section>`;
+  const key = job.dedupe_key;
+  const recorded = recordedAs(session, key);
+  const deadline = job.deadline || state.descriptions.get(key)?.value?.deadline || "";
+  const places = String(job.location || "").split(";").map((place) => place.trim()).filter(Boolean);
+  const where = places.length ? `<span class="row-dot" aria-hidden="true">·</span><span${places.length > 1 ? ` title="${escapeHtml(places.join("; "))}"` : ""}>${escapeHtml(places[0])}${places.length > 1 ? ` +${places.length - 1}` : ""}</span>` : "";
+  const siteWarning = job.nonpublic_site ? `<p class="company-warning">${icons.alert}<span>${job.public_apply_url ? "Apply opens the verified public posting." : "No public apply link verified. Find this role on the employer’s public careers site."}</span></p>` : "";
+  const uncertain = job.liveness_status === "unknown" ? `<p class="company-warning">${icons.alert}<span>Couldn’t confirm this posting is open: ${escapeHtml(job.liveness_evidence || "the provider did not respond")}. Check before submitting.</span></p>` : "";
+  const glance = atGlanceMarkup(job, 3);
+  const overview = state.overviews.get(key);
+  const briefed = Boolean(glance || (state.aiOverviewEnabled && overview?.items?.length && !overview.dismissed));
+  const brief = `${overviewMarkup(job)}${glance}`;
+  const tray = state.quickFillEnabled
+    ? `<aside class="session-tray" id="session-quick-fill" aria-label="Quick-fill">${state.quickFillProfile ? quickFillInnerMarkup({ embedded: true }) : '<p class="quick-fill-empty">Loading Quick-fill…</p>'}</aside>`
+    : "";
+  const forward = recorded
+    ? `<button class="icon-button interactive" type="button" data-session-next aria-label="Next job" title="Next">${icons.chevronRight}</button>`
+    : `<button class="icon-button interactive" type="button" data-session-skip aria-label="Skip this job" title="Skip">${icons.chevronRight}</button>`;
+  const stepOut = recorded === "applied" ? "" : `<button class="ghost-button interactive" type="button" data-session-save-later title="Move to Later">${icons.hourglass}<span>Later</span></button><button class="ghost-button interactive" type="button" data-session-remove title="Back to Inbox">${icons.close}<span>Remove</span></button>`;
+  return `<section class="apply-session${tray ? "" : " no-tray"}" aria-labelledby="session-job-title">
+    <header class="session-bar">
+      <div class="session-position"><button class="icon-button interactive" type="button" data-session-previous aria-label="Previous job" title="Previous" ${session.index === 0 ? "disabled" : ""}>${icons.chevronLeft}</button><span class="session-count"><strong>${session.index + 1}</strong> of ${session.keys.length}</span>${forward}<span class="visually-hidden" id="session-precheck" role="status">${escapeHtml(precheckLabel(session))}</span></div>
+      <div class="session-actions">${stepOut}<button class="icon-button interactive" type="button" data-session-more aria-haspopup="menu" aria-expanded="false" aria-label="More for this job" title="More">${icons.more}</button><button class="secondary-button interactive" type="button" data-session-end>End session</button></div>
+    </header>
+    <div class="session-columns">
+      <main class="session-job" data-job-key="${escapeHtml(key)}">
+        <header class="dossier-head">${companyLogoMarkup(job.company, "detail-company-logo")}<div class="dossier-heading"><h1 id="session-job-title" tabindex="-1">${escapeHtml(job.title)}</h1><p class="dossier-byline"><a class="company-name" href="/companies/${encodeURIComponent(job.company || "")}" data-route${tintAttributes(job.company)}>${escapeHtml(job.company)}</a>${where}</p></div>${daysLeftMarkup(deadline)}</header>
+        ${sessionFactsMarkup(job)}
+        ${siteWarning}${uncertain}
+        <div class="session-primary-action">${sessionPromptMarkup(job)}</div>
+        <hr class="session-rule">
+        ${eligibilityMarkup(job)}
+        ${brief ? `<div class="brief-main">${brief}</div>` : ""}
+        ${skillMatchMarkup(job)}
+        ${descriptionMarkup(job, { compact: true, briefed, open: ["requirements"] })}
+        <section class="detail-section notes-pad" aria-labelledby="notes-heading"><h2 id="notes-heading" tabindex="-1">Notes</h2><textarea id="job-notes" rows="4" aria-labelledby="notes-heading" placeholder="Add context for your next step">${escapeHtml(job.notes || "")}</textarea><small id="notes-state" aria-live="polite"></small></section>
+      </main>
+      ${tray}
+    </div>
+  </section>`;
 }
 
+// what you sent, nothing more
 function sessionSummaryMarkup() {
   const session = state.applySession;
-  const elapsed = elapsedLabel(sessionElapsed());
-  const empty = !session.applied.length && !session.skipped.length;
   const applied = session.applied.map((key) => state.jobs.find((job) => job.dedupe_key === key)).filter(Boolean);
-  const skipped = session.skipped.map((item) => state.jobs.find((job) => job.dedupe_key === item.dedupe_key)).filter(Boolean);
-  return `<section class="page-shell session-summary-page"><div class="session-summary"><h1 id="session-summary-title" tabindex="-1">${empty ? "No applications recorded." : "Session complete."}</h1><p>${empty ? "Your queue is unchanged. Return when you’re ready to apply." : `You applied to ${session.applied.length} ${session.applied.length === 1 ? "role" : "roles"}, skipped ${session.skipped.length}, and spent ${escapeHtml(elapsed)}.`}</p>${applied.length ? `<h2>Applied</h2><ul>${applied.map((job) => `<li>${escapeHtml(job.company)} · ${escapeHtml(job.title)}</li>`).join("")}</ul>` : ""}${skipped.length ? `<h2>Skipped</h2><ul>${skipped.map((job) => `<li>${escapeHtml(job.company)} · ${escapeHtml(job.title)}</li>`).join("")}</ul>` : ""}<div><a class="tonal-button interactive" href="/queue" data-route>Return to queue</a>${applied.length ? '<a class="text-button interactive" href="/tracker" data-route>Open tracker</a>' : ""}</div></div></section>`;
+  const row = (job) => `<li><a class="summary-row interactive" href="${escapeHtml(jobHref(job.dedupe_key))}" data-route>${companyLogoMarkup(job.company, "job-logo summary-logo")}<span><strong>${escapeHtml(job.title)}</strong><span${tintAttributes(job.company)} class="company-name">${escapeHtml(job.company)}</span></span></a></li>`;
+  return `<section class="clear-state session-summary">${openingFan(3, "session-summary")}<h1 id="session-summary-title" tabindex="-1">${applied.length ? "Sent" : "Session over"}</h1>${applied.length ? `<ul class="summary-list">${applied.map(row).join("")}</ul>` : '<p>Nothing sent this time.</p>'}<div class="clear-actions"><a class="secondary-button interactive" href="/queue" data-route>${icons.queue}Queue</a>${applied.length ? `<a class="ghost-button interactive" href="/tracker" data-route>${icons.tracker}<span>Tracker</span></a>` : ""}</div></section>`;
+}
+
+function sessionMoreItems() {
+  const session = state.applySession;
+  const key = session?.keys[session.index];
+  const job = key && state.jobs.find((item) => item.dedupe_key === key);
+  if (!job) return [];
+  const recorded = recordedAs(session, key);
+  const url = applicationUrl(job);
+  const sources = sourceList(job);
+  // a phone bar has no room for Later and Remove, so they move in here
+  const stepOut = recorded === "applied" || !window.matchMedia("(max-width: 599px)").matches ? [] : [
+    { label: "Later", run: () => saveSessionJobForLater() },
+    { label: "Remove from queue", run: () => removeSessionJob() },
+  ];
+  return [
+    ...stepOut,
+    { label: "Open posting", hint: sources.length ? sourceName(sources[0]) : "", divider: stepOut.length > 0, disabled: !url, run: () => openInNewTab(url) },
+    { label: "Copy link", disabled: !job.url, run: () => copyJobField("posting link", job.url) },
+    { label: "Mark applied", divider: true, disabled: recorded === "applied", run: () => markSessionApplied() },
+    { label: "Posting closed", disabled: Boolean(recorded), run: () => closeSessionPosting() },
+    { label: "Move to end of queue", disabled: Boolean(recorded), run: () => moveSessionJobToEnd() },
+    { label: "Add note", divider: true, run: () => { const field = document.querySelector("#job-notes"); field?.scrollIntoView({ block: "center", behavior: document.documentElement.dataset.motion === "reduce" ? "auto" : "smooth" }); field?.focus({ preventScroll: true }); } },
+    { label: "Hide permanently…", danger: true, divider: true, run: () => hideSessionJob(document.querySelector("[data-session-more]")) },
+  ];
 }
 
 function renderApplySession({ focus = false } = {}) {
@@ -3107,7 +5164,6 @@ async function recordSessionStep(key, kind, { reason = "", message = "", offerUn
   }
   if (!outcome.saved) {
     Object.assign(session, change(outcome.before), { endedAt: step.ended ? Date.now() : null });
-    if (step.ended) stopSessionClock();
   }
   showSessionJob(step.index);
   const text = outcome.saved ? message : `${message} Couldn't save the session, so a reload may lose this step.`.trim();
@@ -3125,11 +5181,7 @@ async function undoUnsavedStep({ key, before, revision, job, status }) {
     revertJob: async () => { job.status = (await patchJob(job, status, null, { expected: "applied" })).status; },
     saveSession: async () => {
       if (!session || !before) return;
-      try {
-        await restoreUnsaved({ session, before, revision, key, write: writeSession });
-      } finally {
-        if (!session.endedAt) startSessionClock();
-      }
+      await restoreUnsaved({ session, before, revision, key, write: writeSession });
     },
   });
   if (!outcome.undone) {
@@ -3167,32 +5219,80 @@ async function undoSessionStep({ key, before, revision, job = null, status = "" 
   showSnackbar("Undone.");
 }
 
-// out of the queue, into Saved for later, and on to the next job
-async function saveSessionJobForLater() {
+// Later and Remove step past the job; undo brings it back to this spot
+async function stepOutOfSession(status, reason, message) {
   const session = state.applySession;
   if (!session) return;
   const key = session.keys[session.index];
   const job = state.jobs.find((item) => item.dedupe_key === key);
   if (!job || state.pending.has(key)) return;
+  const previous = job.status;
   try {
-    job.status = (await patchJob(job, "saved")).status;
+    job.status = (await patchJob(job, status)).status;
   } catch (error) {
-    showSnackbar(error.message || "Couldn't save it for later.");
+    showSnackbar(error.message || "Couldn't move it.");
     return;
   }
-  jobsWriteLanded();
-  await recordSessionStep(key, "skipped", { reason: "Saved for later", message: "Saved for later. Find it under Saved for later on the Queue page.", offerUndo: false });
+  const before = sessionLists(session);
+  await recordSessionStep(key, "skipped", { reason, message: "", offerUndo: false });
+  // a step another tab beat still moved the job, so undo covers the job alone
+  const stepped = state.applySession === session && recordedAs(session, key) === "skipped";
+  const { revision } = session;
+  offerUndoSnackbar(message, [sessionScope(session), key], async () => {
+    try {
+      job.status = (await patchJob(job, previous)).status;
+    } catch (error) {
+      showSnackbar(error.message || "Couldn't undo.");
+      return;
+    }
+    if (stepped) await undoSessionStep({ key, before, revision });
+    else { renderApplySession(); showSnackbar("Undone."); }
+  }, { latest: sessionScope(session) });
 }
 
-async function removeSessionJob(trigger) {
+function saveSessionJobForLater() {
+  return stepOutOfSession("saved", "Moved to Later", "Moved to Later.");
+}
+
+// out of the queue for good, back where it came from
+function removeSessionJob() {
+  return stepOutOfSession("new", "Removed from queue", "Back in Inbox.");
+}
+
+// you saw it closed before the check did
+function closeSessionPosting() {
+  const job = state.jobs.find((item) => item.dedupe_key === state.applySession?.keys[state.applySession.index]);
+  if (job) Object.assign(job, { liveness_status: "closed" });
+  return stepOutOfSession("archived", "Posting closed", "Marked closed.");
+}
+
+// last in line next time, out of the way now. one undo puts both back
+async function moveSessionJobToEnd() {
+  const session = state.applySession;
+  if (!session) return;
+  const key = session.keys[session.index];
+  const keys = queueJobs().map((job) => job.dedupe_key);
+  const undoMove = reorderQueue(key, keys.length - 1, { quiet: true });
+  const before = sessionLists(session);
+  await recordSessionStep(key, "skipped", { reason: "Moved to end", message: "", offerUndo: false });
+  const stepped = state.applySession === session && recordedAs(session, key) === "skipped";
+  const { revision } = session;
+  offerUndoSnackbar("Moved to the end of the queue.", [sessionScope(session), key], async () => {
+    undoMove?.();
+    if (stepped) await undoSessionStep({ key, before, revision });
+    else renderApplySession();
+  }, { latest: sessionScope(session) });
+}
+
+async function hideSessionJob(trigger) {
   const session = state.applySession;
   if (!session) return;
   const key = session.keys[session.index];
   const job = state.jobs.find((item) => item.dedupe_key === key);
   if (!job || state.pending.has(key)) return;
-  if (!await confirmDelete({ ...hideCopy([job]), action: "Remove", trigger })) return;
+  if (!await confirmDelete({ ...hideCopy([job]), action: "Hide", trigger })) return;
   // step past it first: hiding takes it out of state.jobs
-  await recordSessionStep(key, "skipped", { reason: "Removed", message: "", offerUndo: false });
+  await recordSessionStep(key, "skipped", { reason: "Hidden", message: "", offerUndo: false });
   hideJobs([key], { confirmed: true });
 }
 
@@ -3220,6 +5320,7 @@ async function markSessionApplied() {
   const key = session.keys[session.index];
   const job = state.jobs.find((candidate) => candidate.dedupe_key === key);
   const previous = job?.status || "applying";
+  const origin = effectOrigin(key);
   const documentId = document.querySelector("#session-resume")?.value || null;
   try {
     const response = await secureWrite(`/api/v1/applications/${encodeURIComponent(key)}/applied`, {
@@ -3235,6 +5336,7 @@ async function markSessionApplied() {
     showSnackbar(error instanceof Error ? error.message : "The application could not be saved.");
     return;
   }
+  celebrate("applied", previous, origin);
   // a repeat mark has nothing to revert
   recordSessionStep(key, "applied", { message: "Marked applied.", ...(previous === "applied" ? {} : { job, status: previous }) });
 }
@@ -3278,9 +5380,13 @@ async function refreshApplySession() {
 }
 
 function updateNav(root) {
+  searchField.hidden = root !== "inbox";
+  searchTrigger.hidden = root === "inbox";
   document.querySelectorAll("[data-nav]").forEach((item) => {
     if (item.dataset.nav === root) item.setAttribute("aria-current", "page"); else item.removeAttribute("aria-current");
   });
+  placeNavHighlight();
+  updateQueueCount();
 }
 
 function renderRoute({ focus = false } = {}) {
@@ -3308,6 +5414,7 @@ function renderRoute({ focus = false } = {}) {
     if (!state.loaded && !state.loading) loadInbox();
     // the h1 arrives with the data
     if (!state.companiesData) { state.companiesFocusPending ||= focus; loadCompanies(name); }
+    if (name && !state.trackerData && !state.trackerLoading) loadTrackerData({ background: true });
   } else if (root === "profile") {
     renderProfile({ focus });
     if (!state.loaded && !state.loading) loadInbox();
@@ -3332,7 +5439,10 @@ async function loadInbox() {
     const session = navigator.onLine ? await refreshSession({ force: true }) : { csrf_token: "", features: {} };
     state.csrf = session.csrf_token || "";
     state.quickFillEnabled = Boolean(session.features?.quick_fill);
-    state.aiOverviewEnabled = Boolean(session.features?.ai_overview);
+    state.aiOverviewFeature = Boolean(session.features?.ai_overview);
+    state.aiOverviewEnabled = state.aiOverviewFeature && storedValue(AI_SUMMARIES_KEY) !== "off";
+    state.scanEnabled = Boolean(session.features?.scan_run);
+    refreshScanFooter();
     quickFillTrigger.hidden = !state.quickFillEnabled;
     quickFillSheet.hidden = !state.quickFillEnabled;
     if (state.quickFillEnabled && !state.quickFillProfile && !state.quickFillError) loadQuickFillData();
@@ -3365,7 +5475,8 @@ async function loadInbox() {
     inboxLoadedAt = Date.now();
     clearTimeout(inboxRetryTimer);
     inboxRetryTimer = null;
-    updateTodayStrip();
+    updateNotifications();
+    updateQueueCount();
     if (!state.trackerData && !state.trackerLoading) loadTrackerData({ background: true });
     try { localStorage.setItem(LAST_VISIT_KEY, new Date().toISOString()); } catch { /* Storage is optional. */ }
   } catch (error) {
@@ -3553,7 +5664,7 @@ function canonicalRef(ref) {
 
 function profileItemMarkup(kind, row, body) {
   const name = profileNames[kind](row) || PROFILE_KINDS[kind].one;
-  return `<article class="profile-item" data-profile-ref="${escapeHtml(`${kind}:${itemId(kind, row)}`)}"><button class="profile-drag-handle drag-handle interactive" type="button" data-drag-handle aria-label="Reorder ${escapeHtml(name)}" title="Reorder ${escapeHtml(name)}">${icons.queue}</button><div class="profile-item-body">${body}</div>${moreButtonMarkup(name)}</article>`;
+  return `<article class="profile-item" data-profile-ref="${escapeHtml(`${kind}:${itemId(kind, row)}`)}"><button class="profile-drag-handle drag-handle interactive" type="button" data-drag-handle aria-label="Reorder ${escapeHtml(name)}" title="Reorder ${escapeHtml(name)}">${icons.grip}</button><div class="profile-item-body">${body}</div>${moreButtonMarkup(name)}</article>`;
 }
 
 function profileAddMarkup(kind, scope, { label, button, placeholder, maxlength, extra = "" }) {
@@ -3599,9 +5710,8 @@ function documentMarkup(document) {
   return profileItemMarkup("documents", document, `<details class="quick-fill-edit-card"><summary>${escapeHtml(document.name)}${badge}</summary>${editorField("Name", document.name || "", name)}${editorField("Date", document.date || "", profileAttrs("documents", document, "date"), { type: "date" })}${editorField("Path or URL", document.url || "", `${profileAttrs("documents", document, "url")} maxlength="2000"`, { inputmode: "url", spellcheck: "false", autocapitalize: "off" })}</details>`);
 }
 
-function quickFillEditorMarkup(scope = "docked") {
+function quickFillEditorMarkup(scope = "docked", { job = currentJob(), data = true } = {}) {
   const profile = state.quickFillProfile || {};
-  const job = currentJob();
   const fields = profileSectionMarkup("fields", "Profile fields", (profile.fields || []).map((field) => fieldMarkup(field, scope)), "No fields yet. Start with blank labels, then enter only what you want to reuse.", fieldAddMarkup(profile, scope));
   const templates = profileSectionMarkup("answer_templates", "Short answers", (profile.answer_templates || []).map(templateMarkup), "No templates yet.", profileAddMarkup("answer_templates", scope, { label: "New template", button: "Add template", placeholder: "Why this company", maxlength: 120 }));
   const documents = profileSectionMarkup("documents", "Documents", (profile.documents || []).map(documentMarkup), "No documents yet. Add a resume version to pick it when you mark an application.", profileAddMarkup("documents", scope, { label: "New document", button: "Add document", placeholder: "Platform resume", maxlength: 160 }));
@@ -3609,7 +5719,7 @@ function quickFillEditorMarkup(scope = "docked") {
   const overrides = (profile.answer_templates || []).map((template) => `<label class="quick-fill-edit-field"><span>${escapeHtml(template.name)} override</span><textarea rows="3" placeholder="Use the global template" data-context-kind="override" data-context-key="${escapeHtml(template.name)}">${escapeHtml(profile.answer_overrides?.[template.name] || "")}</textarea></label>`).join("");
   const account = profile.company_account || {};
   const accountEditor = job ? `<section><h3>${escapeHtml(job.company)} ATS account</h3><label class="quick-fill-edit-field"><span>Account exists</span><select data-context-kind="account" data-context-property="account_exists"><option value="" ${account.account_exists == null ? "selected" : ""}>Not recorded</option><option value="yes" ${account.account_exists === true ? "selected" : ""}>Yes</option><option value="no" ${account.account_exists === false ? "selected" : ""}>No</option></select></label>${editorField("Sign-in email", account.sign_in_email || "", 'data-context-kind="account" data-context-property="sign_in_email"', { type: "email", autocomplete: "email" })}${editorField("Password manager link", account.password_manager_url || "", 'data-context-kind="account" data-context-property="password_manager_url"', { type: "url", inputmode: "url", autocomplete: "off", spellcheck: "false", autocapitalize: "off" })}<p class="quick-fill-privacy">JobSeer never stores passwords.</p></section>` : "";
-  return `<div class="quick-fill-editor">${accountEditor}${job ? `<section><h3>Answers for this job</h3>${overrides || '<p class="quick-fill-empty">No templates yet.</p>'}</section>` : ""}${fields}${documents}${templates}${stories}<div class="quick-fill-data-actions"><button class="outlined-button interactive" type="button" data-profile-export>Export JSON</button><button class="outlined-button interactive" type="button" data-profile-import-trigger>Import JSON</button><input class="visually-hidden" type="file" accept="application/json,.json" data-profile-import tabindex="-1"></div></div>`;
+  return `<div class="quick-fill-editor">${accountEditor}${job ? `<section><h3>Answers for this job</h3>${overrides || '<p class="quick-fill-empty">No templates yet.</p>'}</section>` : ""}${fields}${documents}${templates}${stories}${data ? '<div class="quick-fill-data-actions"><button class="outlined-button interactive" type="button" data-profile-export>Export JSON</button><button class="outlined-button interactive" type="button" data-profile-import-trigger>Import JSON</button><input class="visually-hidden" type="file" accept="application/json,.json" data-profile-import tabindex="-1"></div>' : ""}</div>`;
 }
 
 function quickFillInnerMarkup({ popout = false, embedded = false } = {}) {
@@ -3624,22 +5734,30 @@ function quickFillInnerMarkup({ popout = false, embedded = false } = {}) {
       itemIndex += 1;
       const copied = state.copiedKey === item.key;
       const wasCopied = tracked.has(item.key);
-      const shortcut = index < 9 ? `<span class="copy-shortcut" aria-hidden="true">${index + 1}</span>` : "";
-      return `<button class="copy-row interactive${copied ? " is-copied" : ""}" type="button" data-copy-index="${flatIndex}" data-tracked="${wasCopied}" tabindex="${flatIndex === 0 ? "0" : "-1"}"><span class="copy-row-copy"><strong>${escapeHtml(item.label)}</strong><span>${escapeHtml(item.detail || item.value)}</span></span><span class="copy-row-icon" aria-hidden="true">${copied || wasCopied ? icons.check : shortcut || icons.copy}</span></button>`;
+      return `<button class="copy-row interactive${copied ? " is-copied" : ""}" type="button" data-copy-index="${flatIndex}" data-tracked="${wasCopied}" tabindex="${flatIndex === 0 ? "0" : "-1"}"><span class="copy-row-copy"><strong>${escapeHtml(item.label)}</strong><span>${escapeHtml(item.detail || item.value)}</span></span><span class="copy-row-icon" aria-hidden="true">${copied || wasCopied ? icons.check : icons.copy}</span></button>`;
     }).join("");
-    return `<section class="quick-fill-group" aria-labelledby="quick-fill-group-${groupIndex}"><h3 id="quick-fill-group-${groupIndex}">${escapeHtml(group.name)}</h3>${rows}</section>`;
+    return `<section class="quick-fill-group" aria-labelledby="quick-fill-group-${groupIndex}"><h3 class="visually-hidden" id="quick-fill-group-${groupIndex}">${escapeHtml(group.name)}</h3>${rows}</section>`;
   }).join("");
-  const status = ats === "default" ? "Standard order" : `${ats.slice(0, 1).toUpperCase()}${ats.slice(1)} order`;
+  const order = ats === "default" ? "Standard order" : `${ats.slice(0, 1).toUpperCase()}${ats.slice(1)} order`;
   const guidance = state.atsOrdering._guidance?.[ats] || state.atsOrdering._guidance?.default || "";
+  const where = popout ? "popout" : embedded ? "session" : "docked";
+  const searching = state.quickFillSearch || Boolean(state.quickFillQuery);
   const passwordManagerUrl = safeHttpsUrl(state.quickFillProfile?.company_account?.password_manager_url);
-  const passwordManagerLink = passwordManagerUrl
-    ? `<a class="quick-fill-password-link" href="${escapeHtml(passwordManagerUrl)}" target="_blank" rel="noopener noreferrer">Open password manager</a>`
+  const passwordManager = passwordManagerUrl
+    ? `<a class="icon-button interactive quick-fill-password-link" href="${escapeHtml(passwordManagerUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Open password manager" title="Password manager">${icons.shieldCheck}</a>`
     : "";
   const emptySetup = `<div class="quick-fill-setup"><h3>Set up your copy fields.</h3><p>Start with blank labels for contact, links, education, and availability. No personal details are prefilled.</p><button class="tonal-button interactive" type="button" data-quick-fill-setup ${state.quickFillContextPendingKey || state.quickFillSetupSaving ? "disabled" : ""}>Create blank fields</button></div>`;
+  const search = searching ? `<label class="quick-fill-search" for="quick-fill-search-${where}">${icons.search}<input id="quick-fill-search-${where}" type="search" value="${escapeHtml(state.quickFillQuery)}" placeholder="Search fields" aria-label="Search Quick-fill fields"></label>` : "";
   const body = state.quickFillEdit
-    ? quickFillEditorMarkup(popout ? "popout" : embedded ? "session" : "docked")
-    : `<label class="quick-fill-search" for="quick-fill-search-${popout ? "popout" : embedded ? "session" : "docked"}">${icons.search}<input id="quick-fill-search-${popout ? "popout" : embedded ? "session" : "docked"}" type="search" value="${escapeHtml(state.quickFillQuery)}" placeholder="Search fields" aria-label="Search Quick-fill fields"></label>${guidance ? `<p class="quick-fill-guidance">${escapeHtml(guidance)}</p>` : ""}${passwordManagerLink}<div class="quick-fill-groups">${state.quickFillError ? `<div class="quick-fill-empty" role="alert">${escapeHtml(state.quickFillError)}</div>` : content || (!state.quickFillProfile ? '<p class="quick-fill-empty">Loading fields…</p>' : state.quickFillProfile.fields?.length ? '<p class="quick-fill-empty">No filled fields match this search. Use Edit to add a value.</p>' : emptySetup)}</div>`;
-  return `<div class="quick-fill-header"><div><h2>Quick-fill</h2><p>${state.quickFillEdit ? `<span class="quick-fill-save-state">${escapeHtml(state.quickFillSaveState || "Changes save automatically")}</span>` : escapeHtml(status)}</p></div><button class="text-button interactive quick-fill-edit-toggle" type="button" data-quick-fill-edit>${state.quickFillEdit ? "Done" : "Edit"}</button><button class="icon-button interactive" type="button" data-quick-fill-popout aria-label="Pop out Quick-fill" ${popout ? "hidden" : ""}>${icons.external}</button><button class="icon-button interactive" type="button" data-quick-fill-close aria-label="Close Quick-fill" ${embedded ? "hidden" : ""}>${icons.close}</button></div>${body}`;
+    ? quickFillEditorMarkup(where)
+    : `${search}<div class="quick-fill-groups">${state.quickFillError ? `<div class="quick-fill-empty" role="alert">${escapeHtml(state.quickFillError)}</div>` : content || (!state.quickFillProfile ? '<p class="quick-fill-empty">Loading fields…</p>' : state.quickFillProfile.fields?.length ? '<p class="quick-fill-empty">No filled fields match this search. Use Edit to add a value.</p>' : emptySetup)}</div>`;
+  const title = state.quickFillEdit
+    ? `<span class="quick-fill-save-state">${escapeHtml(state.quickFillSaveState || "Changes save automatically")}</span>`
+    : `<span${guidance ? ` title="${escapeHtml(guidance)}"` : ""}>${escapeHtml(order)}</span>${guidance ? `<span class="visually-hidden">. ${escapeHtml(guidance)}</span>` : ""}`;
+  const tools = state.quickFillEdit
+    ? '<button class="secondary-button interactive quick-fill-done" type="button" data-quick-fill-edit>Done</button>'
+    : `${passwordManager}<button class="icon-button interactive" type="button" data-quick-fill-search-toggle aria-pressed="${searching}" aria-label="Search fields" title="Search">${icons.search}</button><button class="icon-button interactive" type="button" data-quick-fill-edit aria-label="Edit fields" title="Edit">${icons.pencil}</button>`;
+  return `<div class="quick-fill-header"><h2 class="quick-fill-title">${icons.listChecks}<span class="visually-hidden">Quick-fill, </span>${title}</h2><div class="quick-fill-tools">${tools}<button class="icon-button interactive" type="button" data-quick-fill-popout aria-label="Pop out Quick-fill" title="Pop out" ${popout ? "hidden" : ""}>${icons.external}</button><button class="icon-button interactive" type="button" data-quick-fill-close aria-label="Close Quick-fill" title="Close" ${embedded ? "hidden" : ""}>${icons.close}</button></div></div>${body}`;
 }
 
 function bindQuickFillSurface(root, { popout = false } = {}) {
@@ -3647,7 +5765,14 @@ function bindQuickFillSurface(root, { popout = false } = {}) {
     const copy = event.target.closest("[data-copy-index]");
     if (copy) { copyQuickFillItem(Number(copy.dataset.copyIndex)); return; }
     if (event.target.closest("[data-quick-fill-popout]")) { popOutQuickFill(); return; }
-    if (event.target.closest("[data-quick-fill-setup]")) { setupBlankQuickFill(); return; }
+    if (event.target.closest("[data-quick-fill-search-toggle]")) {
+      const open = !(state.quickFillSearch || state.quickFillQuery);
+      Object.assign(state, { quickFillSearch: open, quickFillQuery: open ? state.quickFillQuery : "" });
+      renderQuickFillSurfaces();
+      if (open) requestAnimationFrame(() => root.querySelector("[id^='quick-fill-search-']")?.focus());
+      return;
+    }
+    if (event.target.closest("[data-quick-fill-setup]")) { setupBlankQuickFill(root); return; }
     if (event.target.closest("[data-quick-fill-edit]")) {
       state.quickFillEdit = !state.quickFillEdit; renderQuickFill();
       requestAnimationFrame(() => (state.quickFillEdit ? root.querySelector("[data-profile-kind]") : root.querySelector("[data-copy-index]"))?.focus());
@@ -3814,7 +5939,7 @@ function reportProfileConflict(dropped) {
   showSnackbar(message);
 }
 
-async function setupBlankQuickFill() {
+async function setupBlankQuickFill(root = null) {
   if (!state.quickFillEnabled || !state.quickFillProfile || state.quickFillProfile.fields?.length || state.quickFillSetupSaving || state.quickFillContextPendingKey) return;
   state.quickFillSetupSaving = true;
   state.quickFillProfile.fields = cloneJson(blankQuickFillFields);
@@ -3822,10 +5947,11 @@ async function setupBlankQuickFill() {
   const error = await queueProfileSave();
   state.quickFillSetupSaving = false;
   if (error) return;
-  state.quickFillEdit = true;
+  const page = root?.id === "profile-quick-fill";
+  if (page) state.profileEdit = true; else state.quickFillEdit = true;
   renderQuickFill();
   renderSessionQuickFill();
-  requestAnimationFrame(() => document.querySelector("#quick-fill-sheet [data-profile-kind], #session-quick-fill [data-profile-kind]")?.focus());
+  requestAnimationFrame(() => document.querySelector(page ? "#profile-quick-fill [data-profile-kind]" : "#quick-fill-sheet [data-profile-kind], #session-quick-fill [data-profile-kind]")?.focus());
   showSnackbar("Blank Quick-fill fields are ready. Add only details you want to reuse.");
 }
 
@@ -3889,18 +6015,19 @@ async function undoProfileChange(inverse, undone, surface, entry) {
 function focusRole(element) {
   if (element.matches("[data-drag-handle]")) return "[data-drag-handle]";
   if (element.matches("[data-menu-trigger]")) return "[data-menu-trigger]";
+  if (element.matches("[data-you-open]")) return "[data-you-open]";
   if (element.matches("summary")) return "summary";
   return element.dataset.profileProperty ? `[data-profile-property="${element.dataset.profileProperty}"]` : "";
 }
 
 function rerenderProfile({ focus = null, animate = null } = {}) {
-  const render = () => { renderQuickFill(); renderSessionQuickFill(); };
+  const render = renderQuickFillSurfaces;
   if (animate) flipKeyed(`#${animate.id} .profile-item[data-profile-ref]`, (node) => canonicalRef(node.dataset.profileRef), render);
   else render();
   if (focus?.surface?.isConnected) focusProfileTarget(focus.surface, focus);
 }
 
-const keptAttrs = ["data-profile-add-input", "data-profile-add", "data-profile-add-extra", "data-context-key", "data-context-property", "data-quick-fill-edit"];
+const keptAttrs = ["data-profile-add-input", "data-profile-add", "data-profile-add-extra", "data-context-key", "data-context-property", "data-quick-fill-edit", "data-you-copy", "data-you-add", "data-you-edit", "data-you-done", "data-you-retry"];
 
 function keptSelector(element) {
   if (element.id) return `#${CSS.escape(element.id)}`;
@@ -3916,6 +6043,7 @@ function keepSurface(surface, render) {
   const item = active?.closest(".profile-item");
   const open = new Set([...surface.querySelectorAll(".profile-item details[open]")].map((node) => canonicalRef(node.closest(".profile-item").dataset.profileRef)));
   const scroll = surface.querySelector(".quick-fill-editor")?.scrollTop || 0;
+  const listScroll = surface.querySelector(".quick-fill-groups")?.scrollTop || 0;
   const adds = [...surface.querySelectorAll("[data-profile-add-input], [data-profile-add-extra]")].map((input) => [keptSelector(input), input.value]);
   const was = active && (item ? { ref: item.dataset.profileRef, role: focusRole(active) } : { selector: keptSelector(active) });
   const range = active && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
@@ -3924,6 +6052,8 @@ function keepSurface(surface, render) {
   for (const [selector, value] of adds) { const input = selector && surface.querySelector(selector); if (input && !input.disabled) input.value = value; }
   const editor = surface.querySelector(".quick-fill-editor");
   if (editor) editor.scrollTop = scroll;
+  const list = surface.querySelector(".quick-fill-groups");
+  if (list) list.scrollTop = listScroll;
   if (!was || surface.contains(doc.activeElement)) return;
   if (was.ref) focusProfileTarget(surface, was);
   else if (was.selector) surface.querySelector(was.selector)?.focus({ preventScroll: true });
@@ -3934,9 +6064,9 @@ function focusProfileTarget(surface, target) {
   const doc = surface.ownerDocument;
   if (target.soft && surface.contains(doc.activeElement)) return;
   if (target.add) {
-    const add = surface.querySelector(target.button ? `[data-profile-add="${target.add}"]:not(:disabled)` : `[data-profile-add-input="${target.add}"]:not(:disabled)`) || surface.querySelector(`[data-profile-section="${target.add}"] h3`);
+    const add = surface.querySelector(target.button ? `[data-profile-add="${target.add}"]:not(:disabled)` : `[data-profile-add-input="${target.add}"]:not(:disabled)`) || surface.querySelector(`[data-you-add="${target.add}"]`) || surface.querySelector(`[data-profile-section="${target.add}"] h3`);
     if (add && !add.matches("h3")) add.focus({ preventScroll: false });
-    else { const heading = surface.querySelector(".quick-fill-header h2"); heading?.setAttribute("tabindex", "-1"); heading?.focus(); }
+    else { const heading = surface.querySelector(".quick-fill-header h2") || surface.closest("section")?.querySelector("h2"); heading?.setAttribute("tabindex", "-1"); heading?.focus(); }
     return;
   }
   const wanted = canonicalRef(target.ref);
@@ -3999,7 +6129,7 @@ function commitProfileProperty(control) {
   if (!item || !copy) return;
   const value = control.value.trim();
   if (value === String(item[property] ?? "")) { control.value = value; return; }
-  const surface = control.closest("#quick-fill-sheet, #session-quick-fill");
+  const surface = control.closest("#quick-fill-sheet, #session-quick-fill, #profile-quick-fill");
   const focus = surface && { surface, ref: `${kind}:${itemId(kind, item)}`, role: `[data-profile-property="${property}"]` };
   if (!value) {
     state.quickFillProfileError = { kind, message: copy.empty };
@@ -4019,7 +6149,7 @@ function profileContext(el) {
   const rows = state.quickFillProfile?.[kind];
   const item = findProfileItem(kind, id);
   if (!item || !rows) return null;
-  return { el, kind, id: itemId(kind, item), item, index: rows.indexOf(item), count: rows.length, name: profileNames[kind](item), surface: el.closest("#quick-fill-sheet, #session-quick-fill") };
+  return { el, kind, id: itemId(kind, item), item, index: rows.indexOf(item), count: rows.length, name: profileNames[kind](item), surface: el.closest("#quick-fill-sheet, #session-quick-fill, #profile-quick-fill") };
 }
 
 // pointer drops let the spring settle
@@ -4112,14 +6242,15 @@ function editFieldMarkup(field) {
     field.inputmode ? `inputmode="${field.inputmode}"` : "", `autocomplete="${field.autocomplete || "off"}"`,
     field.inputmode === "url" ? 'spellcheck="false" autocapitalize="off"' : "",
     field.min ? `min="${field.min}"` : "", field.max ? `max="${field.max}"` : "",
-    field.help ? `aria-describedby="${id}-help"` : "",
+    field.help ? `aria-describedby="${id}-help"` : "", field.list?.length ? `list="${id}-list"` : "",
   ].filter(Boolean).join(" ");
   const control = field.options
     ? `<select id="${id}" name="${field.name}" ${attrs}>${field.options.map(([value, label]) => `<option value="${escapeHtml(value)}" ${value === (field.value ?? "") ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>`
     : field.rows
     ? `<textarea id="${id}" name="${field.name}" rows="${field.rows}" ${attrs}>${escapeHtml(field.value ?? "")}</textarea>`
     : `<input id="${id}" name="${field.name}" type="${field.type || "text"}" value="${escapeHtml(field.value ?? "")}" ${attrs}>`;
-  return `<label class="capture-field" for="${id}"><span>${escapeHtml(field.label)}${field.optional ? " <small>(optional)</small>" : ""}</span>${control}${field.help ? `<small class="edit-help" id="${id}-help">${escapeHtml(field.help)}</small>` : ""}</label>`;
+  const list = field.list?.length ? `<datalist id="${id}-list">${field.list.map((value) => `<option value="${escapeHtml(value)}"></option>`).join("")}</datalist>` : "";
+  return `<label class="capture-field" for="${id}"><span>${escapeHtml(field.label)}${field.optional ? " <small>(optional)</small>" : ""}</span>${control}${list}${field.help ? `<small class="edit-help" id="${id}-help">${escapeHtml(field.help)}</small>` : ""}</label>`;
 }
 
 function openEditor({ title, intro = "", fields, save, key = "", trigger = null, focusBack = null, focus = "", submit = "Save", always = false }) {
@@ -4191,7 +6322,7 @@ async function cancelEditor() {
 function recordFocus(selector, fallback) {
   return () => {
     const node = document.querySelector(selector);
-    const target = node ? (node.matches(".job-row") ? node : node.querySelector("button[data-menu-trigger]")) : null;
+    const target = node ? (node.matches(".job-row, [data-menu-trigger]") ? node : node.querySelector("button[data-menu-trigger]")) : null;
     (target || document.querySelector(fallback))?.focus({ preventScroll: true });
   };
 }
@@ -4284,6 +6415,7 @@ function currentRevision(scope, revision) {
 
 // keeps focus through a rerender
 function rerenderRecords(focusBack) {
+  state.peopleEpoch += 1;
   if (routeRoot() === "tracker") renderTracker();
   else if (routeRoot() === "companies") renderCompanies();
   else if (routeRoot() === "inbox" && state.loaded) renderSelectedJob();
@@ -4291,7 +6423,7 @@ function rerenderRecords(focusBack) {
 }
 
 function interviewFocus(id) {
-  return recordFocus(`.interview-list article[data-interview-id="${id}"]`, "#interviews-title");
+  return recordFocus(`:is(.agenda-item, .calendar-event)[data-interview-id="${id}"]`, "#tracker-title");
 }
 
 function editInterview(interview) {
@@ -4356,9 +6488,9 @@ async function saveInterview(id, payload, { message = "", undone = "", offer = t
   return "";
 }
 
-async function deleteInterview(interview) {
+async function deleteInterview(interview, { confirmed = false } = {}) {
   const when = formatAbsolute(interview.starts_at);
-  if (!await confirmDelete({
+  if (!confirmed && !await confirmDelete({
     title: `Delete the ${interview.company} interview on ${when}?`,
     body: "It leaves the tracker and the calendar export. You can undo only right after. To keep a record of it, cancel it instead.",
     trigger: document.activeElement,
@@ -4366,8 +6498,8 @@ async function deleteInterview(interview) {
   const list = state.trackerData?.interviews || [];
   const index = list.findIndex((item) => item.id === interview.id);
   if (index < 0) return;
-  const { upcoming, past } = splitInterviews(list);
-  const focus = focusAfterRemoval([...upcoming, ...past].map((item) => String(item.id)), [String(interview.id)], ".interview-list article", "data-interview-id", "#interviews-title");
+  const shown = [...document.querySelectorAll(":is(.agenda-item, .calendar-event)[data-interview-id]")].map((node) => node.dataset.interviewId);
+  const focus = focusAfterRemoval(shown, [String(interview.id)], ":is(.agenda-item, .calendar-event)", "data-interview-id", "#tracker-title");
   const [removed] = list.splice(index, 1);
   rerenderRecords();
   focus();
@@ -4640,7 +6772,7 @@ async function confirmMerge(source, target, c) {
     navigate(`/companies/${encodeURIComponent(body.company.name)}`, { replace: true });
   } else if (list) {
     // carrel: next card, else previous
-    const focus = focusAfterRemoval(order, [source.key], ".company-card", "data-company-key", "[data-add-company]");
+    const focus = focusAfterRemoval(order, [source.key], ".company-card", "data-company-key", "[data-company-more]");
     list.splice(list.findIndex((item) => item.key === source.key), 1);
     renderCompanies();
     focus();
@@ -4667,7 +6799,7 @@ async function setCompanyHidden(c, hidden, { offer = true } = {}) {
   const list = state.companiesData?.companies;
   const leaving = !c.detail && list && state.companyShow !== (hidden ? "hidden" : "all");
   const order = leaving ? filterCompanies(list, { query: state.companyQuery, show: state.companyShow }).map((item) => item.key) : [];
-  const focus = leaving ? focusAfterRemoval(order, [company.key], ".company-card", "data-company-key", "#company-search") : null;
+  const focus = leaving ? focusAfterRemoval(order, [company.key], ".company-card", "data-company-key", "[data-company-more]") : null;
   company.hidden = hidden;
   renderCompanies();
   focus?.();
@@ -4789,6 +6921,8 @@ async function restoreLink(link, index, list) {
 
 function openProfileItem(c, role) {
   if (!c.surface) return;
+  // the page reads until asked to edit
+  if (c.surface.id === "profile-quick-fill" && !state.profileEdit) { state.profileEdit = true; renderProfileYou(); }
   focusProfileTarget(c.surface, { ref: `${c.kind}:${c.id}`, role, open: true });
 }
 
@@ -5031,12 +7165,18 @@ function renderQuickFill() {
     const popoutSheet = state.quickFillPopout.document.querySelector("#quick-fill-sheet");
     if (popoutSheet) keepSurface(popoutSheet, () => { popoutSheet.innerHTML = quickFillInnerMarkup({ popout: true }); });
   }
+  renderProfileYou();
 }
 
 function renderSessionQuickFill() {
   const surface = document.querySelector("#session-quick-fill");
   if (!surface || !state.quickFillEnabled || !state.quickFillProfile) return;
   keepSurface(surface, () => { surface.innerHTML = quickFillInnerMarkup({ embedded: true }); });
+}
+
+function renderQuickFillSurfaces() {
+  renderQuickFill();
+  renderSessionQuickFill();
 }
 
 async function loadQuickFillData() {
@@ -5149,7 +7289,7 @@ async function copyQuickFillItem(index) {
   if (!state.copiedByJob.has(jobKey)) state.copiedByJob.set(jobKey, new Set());
   state.copiedByJob.get(jobKey).add(item.key);
   state.copiedKey = item.key;
-  renderQuickFill();
+  renderQuickFillSurfaces();
   showSnackbar(`Copied ${item.label.toLowerCase()}.`);
   if (jobKey !== "none") {
     fetch("/api/v1/profile/copy", {
@@ -5159,13 +7299,13 @@ async function copyQuickFillItem(index) {
     }).then(async (response) => {
       noticeHidden(response);
       if (response.ok) return;
-      state.copiedByJob.get(jobKey)?.delete(item.key); renderQuickFill();
+      state.copiedByJob.get(jobKey)?.delete(item.key); renderQuickFillSurfaces();
       showSnackbar((await response.json().catch(() => ({}))).error || "Copy marker could not be saved.");
     }).catch(() => {
-      state.copiedByJob.get(jobKey)?.delete(item.key); renderQuickFill(); showSnackbar("Copy marker could not be saved.");
+      state.copiedByJob.get(jobKey)?.delete(item.key); renderQuickFillSurfaces(); showSnackbar("Copy marker could not be saved.");
     });
   }
-  setTimeout(() => { if (state.copiedKey === item.key) { state.copiedKey = ""; renderQuickFill(); } }, 1500);
+  setTimeout(() => { if (state.copiedKey === item.key) { state.copiedKey = ""; renderQuickFillSurfaces(); } }, 1500);
 }
 
 const popoutBound = new WeakSet();
@@ -5195,7 +7335,7 @@ async function popOutQuickFill() {
 function renderCommands() {
   commandMatches = rankCommands(paletteEntries, commandInput.value);
   commandSelection = Math.min(commandSelection, Math.max(0, commandMatches.length - 1));
-  commandResults.innerHTML = commandMatches.length ? commandMatches.map((command, index) => `<button class="command-item interactive" type="button" role="option" aria-selected="${index === commandSelection}" data-command="${escapeHtml(command.id)}">${icons[command.icon || command.id] || icons.shortcuts}<span><strong>${escapeHtml(command.label)}</strong><small>${escapeHtml(command.detail)}</small></span>${command.shortcut ? `<kbd>${escapeHtml(command.shortcut)}</kbd>` : ""}</button>`).join("") : '<p class="command-empty">No matching commands</p>';
+  commandResults.innerHTML = commandMatches.length ? commandMatches.map((command, index) => `<button class="command-item interactive" type="button" role="option" aria-selected="${index === commandSelection}" data-command="${escapeHtml(command.id)}">${icons[command.icon || command.id] || icons.go}<span><strong>${escapeHtml(command.label)}</strong><small>${escapeHtml(command.detail)}</small></span></button>`).join("") : '<p class="command-empty">No matching commands</p>';
   commandResults.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
 }
 
@@ -5204,7 +7344,6 @@ function restoreDialogTrigger() { if (dialogTrigger instanceof HTMLElement && di
 
 function openCommand(trigger) {
   if (commandDialog.open) return;
-  if (shortcutDialog.open) shortcutDialog.close();
   if (filterDialog.open) filterDialog.close();
   rememberDialogTrigger(trigger);
   // closures bind the subject now
@@ -5222,13 +7361,6 @@ function subjectCommands(trigger) {
   }
   if (!found) return [];
   return menuCommands(menuItemsFor(found.type, found.context, { palette: true }), { prefix: "subject", detail: found.type.label(found.context), format: formatShortcut });
-}
-
-function openShortcuts(trigger) {
-  if (shortcutDialog.open) return;
-  if (commandDialog.open) commandDialog.close();
-  if (filterDialog.open) filterDialog.close();
-  rememberDialogTrigger(trigger); shortcutDialog.showModal(); shortcutDialog.querySelector("button")?.focus();
 }
 
 function openFilters(trigger) {
@@ -5251,7 +7383,6 @@ function runCommand(id) {
   commandDialog.addEventListener("close", () => {
     if (command.run) command.run();
     else if (command.route) navigate(command.route);
-    else if (command.action === "shortcuts") openShortcuts(document.querySelector("[data-open-shortcuts]"));
     else if (command.action === "capture") openCapture();
     else if (command.action === "new-view") newSavedView();
   }, { once: true });
@@ -5407,7 +7538,7 @@ function selectAllInbox() {
 const rowLists = {
   queue: { rows: ".queue-list > .queue-card[data-queue-key]", attr: "queueKey", after: ".queue-list" },
   // board walks column by column
-  tracker: { rows: ".tracker-table tbody tr[data-tracker-key], .board-card[data-tracker-key]", attr: "trackerKey", after: ".tracker-table-wrap, .tracker-board" },
+  tracker: { rows: ".tracker-row[data-tracker-key], .board-card[data-tracker-key]", attr: "trackerKey", after: ".tracker-list, .tracker-board" },
 };
 
 function rowSelectMarkup(name, job) {
@@ -5426,7 +7557,7 @@ function selectedRows(name) {
 
 function activeRowList() {
   if (routeRoot() === "queue" && document.querySelector(".queue-list")) return "queue";
-  if (routeRoot() === "tracker" && document.querySelector(".tracker-table, .tracker-board")) return "tracker";
+  if (routeRoot() === "tracker" && document.querySelector(".tracker-list, .tracker-board")) return "tracker";
   return "";
 }
 
@@ -5458,8 +7589,8 @@ function syncRowSelection(name) {
   if (all) { all.checked = keys.length > 0 && selection.keys.size === keys.length; all.indeterminate = selection.keys.size > 0 && !all.checked; }
   const old = document.querySelector(`[data-bulk-bar="${name}"]`);
   const markup = selection.keys.size ? bulkBarShell(name, selection.keys.size, name === "queue"
-    ? ["queue-apply", "queue-save", "queue-top", "queue-bottom", "queue-tags", "queue-hide"]
-    : ["tracker-status", "tracker-tags", "tracker-hide"]) : "";
+    ? ["queue-apply", "queue-save", "queue-tags", "queue-top", "queue-bottom", "queue-hide"]
+    : ["tracker-status", "tracker-follow", "tracker-tags", "tracker-archive", "tracker-hide"]) : "";
   if (old && markup) old.outerHTML = markup;
   else if (old) old.remove();
   else if (markup) document.querySelector(rowLists[name].after)?.insertAdjacentHTML("afterend", markup);
@@ -5526,6 +7657,10 @@ function setStatusEverywhere(key, status) {
   for (const job of [state.jobs.find((item) => item.dedupe_key === key), state.trackerData?.applications?.find((item) => item.dedupe_key === key)]) {
     if (job) job.status = status;
   }
+  const data = state.companiesData;
+  for (const company of [data?.company, ...(data?.companies || [])]) {
+    for (const job of company?.postings || []) if (job.dedupe_key === key) job.status = status;
+  }
 }
 
 // one undo entry for the batch
@@ -5533,8 +7668,10 @@ async function bulkStatus(keys, status, { write = patchJob, message, undone, aft
   const jobs = keys.map(trackedJob).filter((job) => job && job.status !== status && !state.pending.has(job.dedupe_key));
   if (!jobs.length) return false;
   const previous = jobs.map((job) => ({ job, status: job.status, now: status }));
+  const origin = effectOrigin(jobs[0].dedupe_key);
   jobs.forEach((job) => { state.pending.add(job.dedupe_key); state.statusSaving.add(job.dedupe_key); setStatusEverywhere(job.dedupe_key, status); });
   renderJobSurface();
+  celebrate(status, previous.map((entry) => entry.status), origin);
   const results = await Promise.allSettled(jobs.map((job) => write(job, status)));
   jobs.forEach((job) => { state.pending.delete(job.dedupe_key); state.statusSaving.delete(job.dedupe_key); });
   results.forEach((result, index) => { if (result.status === "fulfilled") previous[index].now = result.value?.status || status; });
@@ -5645,7 +7782,7 @@ function hideRows(name, trigger) {
   const order = rowKeys(name);
   const focus = name === "queue"
     ? focusAfterRemoval(order, keys, ".queue-card", "data-queue-key", "#queue-title")
-    : focusAfterRemoval(order, keys, state.trackerView === "board" ? ".board-card" : ".tracker-table tr", "data-tracker-key", "#tracker-title");
+    : focusAfterRemoval(order, keys, state.trackerView === "board" ? ".board-card" : ".tracker-row", "data-tracker-key", "#tracker-title");
   hideJobs(keys, { trigger, focus });
 }
 
@@ -5653,11 +7790,12 @@ const eligibilityGated = new Set(["queued", "applying"]);
 
 function trackerStatusItems(keys) {
   const jobs = keys.map(trackedJob).filter(Boolean);
-  return statusOptions.map((status) => ({
-    label: `Move to ${statusLabel(status)}`,
-    disabled: jobs.every((job) => job.status === status),
+  return MOVE_STATUSES.map((status) => ({
+    label: statusLabel(status),
+    icon: icons[laneIcons[status]],
+    checked: jobs.length > 0 && jobs.every((job) => job.status === status),
     run: () => bulkTrackerStatus(keys, status),
-  }));
+  })).concat({ label: "Back to queue", icon: icons.queue, divider: true, run: () => bulkTrackerStatus(keys, "queued") });
 }
 
 async function bulkTrackerStatus(keys, status) {
@@ -5724,8 +7862,10 @@ async function performDecision(status, label, targets = null, { note = "", scope
   if (!jobs.length || jobs.some((job) => state.pending.has(job.dedupe_key))) return;
   const previous = jobs.map((job) => ({ key: job.dedupe_key, status: job.status }));
   const nextKey = nextKeyAfter(keys);
+  const before = listSnapshot(keys, status);
   jobs.forEach((job) => { state.pending.add(job.dedupe_key); job.status = status; });
   state.selectedKeys.clear(); state.selectedKey = nextKey || filteredJobs()[0]?.dedupe_key || ""; syncInboxUrl(); renderInbox();
+  playDecision(before, status);
   const results = await Promise.allSettled(jobs.map((job) => patchJob(job, status)));
   const failed = results.some((result) => result.status === "rejected");
   if (failed) {
@@ -5751,7 +7891,10 @@ async function performDecision(status, label, targets = null, { note = "", scope
     offerUndoSnackbar(note ? `${message} ${note}` : message, previous.map((snapshot) => snapshot.key), () => undoDecision(undo));
   }
   jobs.forEach((job) => state.pending.delete(job.dedupe_key));
-  if (routeRoot() === "inbox") renderInbox();
+  if (routeRoot() !== "inbox") return;
+  // a quiet landing leaves the list alone, so its motion plays out
+  if (failed || jobs.some((job) => job.status !== status)) renderInbox();
+  else if (keys.includes(state.selectedKey)) renderSelectedJob();
 }
 
 async function queueSelection() {
@@ -5814,7 +7957,7 @@ async function saveNotes(key, value) {
     if (state.selectedKey === key && document.querySelector("#notes-state")) document.querySelector("#notes-state").textContent = "Saved automatically";
   } catch (error) {
     job.notes = oldNotes; assertiveRegion.textContent = `${error.message} Note restored.`; showSnackbar(`${error.message} Note restored.`);
-    if (state.selectedKey === key) { renderInbox(); document.querySelector("#job-notes")?.focus(); }
+    if (state.selectedKey === key) { if (state.applySession && window.location.pathname.startsWith("/queue/session/")) renderApplySession(); else renderInbox(); document.querySelector("#job-notes")?.focus(); }
   }
 }
 
@@ -5851,7 +7994,7 @@ function placeNotes(key, value) {
   const job = state.jobs.find((candidate) => candidate.dedupe_key === key);
   if (job) job.notes = value;
   const field = document.querySelector("#job-notes");
-  if (field && field !== document.activeElement && document.querySelector("#inbox-reading-pane")?.dataset.jobKey === key) field.value = value;
+  if (field && field !== document.activeElement && field.closest("[data-job-key]")?.dataset.jobKey === key) field.value = value;
 }
 
 function moveSelection(delta) {
@@ -6162,34 +8305,92 @@ function runUndo(taken) {
 const copyFieldItems = [
   { label: "Copy title", palette: true, run: (c) => copyJobField("title", c.job.title) },
   { label: "Copy company", palette: true, run: (c) => copyJobField("company", c.job.company) },
-  { label: "Copy posting link", palette: true, when: (c) => c.job.url, run: (c) => copyJobField("posting link", c.job.url) },
+  { label: "Copy link", when: (c) => c.job.url, run: (c) => copyJobField("posting link", c.job.url) },
 ];
 
+// the selector each tracker row answers to
+const trackerRowSelector = (c) => (c.table ? ".tracker-row" : ".board-card");
+
 const trackerItems = [
-  { label: "Move up", when: (c) => !c.table, disabled: (c) => c.index === 0, run: (c) => moveOnBoard(c, c.index - 1) },
-  { label: "Move down", when: (c) => !c.table, disabled: (c) => c.index === c.column.length - 1, run: (c) => moveOnBoard(c, c.index + 1) },
-  { label: "Move to top", when: (c) => !c.table, disabled: (c) => c.index === 0, run: (c) => moveOnBoard(c, 0) },
-  { label: "Move to bottom", when: (c) => !c.table, disabled: (c) => c.index === c.column.length - 1, run: (c) => moveOnBoard(c, c.column.length - 1) },
-  { label: "Open company", divider: true, run: (c) => navigate(`/companies/${encodeURIComponent(c.job.company)}`) },
-  { label: "Edit next step", when: (c) => c.table, run: (c) => c.el.querySelector("[data-next-step]")?.focus() },
-  { label: "Edit posting…", run: (c) => editPosting(c.key, { focusBack: recordFocus(`${c.table ? ".tracker-table tr" : ".board-card"}[data-tracker-key="${CSS.escape(c.key)}"]`, "#tracker-title") }) },
-  ...copyFieldItems,
-  { label: "Add tag…", run: (c) => addTag([c.key]) },
+  { label: "Open", run: (c) => navigate(jobHref(c.key)) },
+  { label: "Open original posting", when: (c) => c.job.url, run: (c) => openInNewTab(c.job.url) },
+  { label: "Open company", run: (c) => navigate(`/companies/${encodeURIComponent(c.job.company)}`) },
+  { label: "Move up", divider: true, when: (c) => c.manual, disabled: (c) => c.index === 0, run: (c) => moveOnBoard(c, c.index - 1) },
+  { label: "Move down", when: (c) => c.manual, disabled: (c) => c.index === c.column.length - 1, run: (c) => moveOnBoard(c, c.index + 1) },
+  { label: "Move to top", when: (c) => c.manual, disabled: (c) => c.index === 0, run: (c) => moveOnBoard(c, 0) },
+  { label: "Move to bottom", when: (c) => c.manual, disabled: (c) => c.index === c.column.length - 1, run: (c) => moveOnBoard(c, c.column.length - 1) },
+  { label: "Edit next step", divider: true, run: (c) => editNextStep(c) },
+  { label: "Remind me…", run: (c) => remindMe([c.key], { focusBack: recordFocus(`${trackerRowSelector(c)}[data-tracker-key="${CSS.escape(c.key)}"]`, "#tracker-title") }) },
+  { label: "Add interview…", run: (c) => addInterview(c.key, { focusBack: recordFocus(`${trackerRowSelector(c)}[data-tracker-key="${CSS.escape(c.key)}"]`, "#tracker-title") }) },
+  { label: "Edit posting…", run: (c) => editPosting(c.key, { focusBack: recordFocus(`${trackerRowSelector(c)}[data-tracker-key="${CSS.escape(c.key)}"]`, "#tracker-title") }) },
+  ...copyFieldItems.map((item, index) => ({ ...item, divider: index === 0 })),
+  { label: "Add tag…", divider: true, run: (c) => addTag([c.key]) },
   { label: "Remove tag…", when: (c) => (c.job.manual_tags || []).length > 0, run: (c) => removeTag([c.key]) },
-  ...statusOptions.map((status, index) => ({ label: statusLabel(status), divider: index === 0, checked: (c) => c.job.status === status, run: (c) => setTrackerStatus(c.key, status) })),
-  { label: "Hide permanently…", danger: true, divider: true, run: (c) => hideJobs([c.key], {
+  ...MOVE_STATUSES.map((status, index) => ({ label: statusLabel(status), icon: icons[laneIcons[status]], divider: index === 0, checked: (c) => c.job.status === status, run: (c) => setTrackerStatus(c.key, status) })),
+  { label: "Back to queue", icon: icons.queue, run: (c) => setTrackerStatus(c.key, "queued") },
+  { label: "Archive", divider: true, run: (c) => setTrackerStatus(c.key, "archived") },
+  { label: "Hide permanently…", danger: true, run: (c) => hideJobs([c.key], {
     trigger: c.el.querySelector("button[data-menu-trigger]"),
-    focus: focusAfterRemoval(c.table ? trackerApplications().map((job) => job.dedupe_key) : c.column, [c.key], c.table ? ".tracker-table tr" : ".board-card", "data-tracker-key", "#tracker-title"),
+    focus: focusAfterRemoval(rowKeys("tracker"), [c.key], trackerRowSelector(c), "data-tracker-key", "#tracker-title"),
   }) },
 ];
+
+// rows on a company page
+const companyRoleFocus = (key) => recordFocus(`.company-job[data-company-job="${CSS.escape(key)}"]`, "#company-title");
+
+async function moveCompanyRole(c, status) {
+  await bulkTrackerStatus([c.key], status);
+  // the server may have moved more than the row
+  if (routeRoot() === "companies") loadCompanies();
+}
+
+const companyRoleItems = [
+  { label: "Open", run: (c) => navigate(jobHref(c.key)) },
+  { label: "Open original posting", when: (c) => c.job.url, run: (c) => openInNewTab(c.job.url) },
+  ...copyFieldItems.map((item, index) => ({ ...item, divider: index === 0 })),
+  { label: "Queue", icon: icons.queue, divider: true, when: (c) => c.live && !c.tracked && c.job.status !== "queued", run: (c) => moveCompanyRole(c, "queued") },
+  { label: "Mark applied", icon: icons.send, divider: (c) => c.job.status === "queued", when: (c) => c.live && !c.tracked, run: (c) => moveCompanyRole(c, "applied") },
+  ...MOVE_STATUSES.map((status, index) => ({ label: statusLabel(status), icon: icons[laneIcons[status]], divider: index === 0, when: (c) => c.live && c.tracked, checked: (c) => c.job.status === status, run: (c) => moveCompanyRole(c, status) })),
+  { label: "Back to queue", icon: icons.queue, when: (c) => c.live && c.tracked, run: (c) => moveCompanyRole(c, "queued") },
+  { label: "Remind me…", divider: true, when: (c) => c.live && c.tracked, run: (c) => remindMe([c.key], { focusBack: companyRoleFocus(c.key) }) },
+  { label: "Add interview…", when: (c) => c.live && c.tracked, run: (c) => addInterview(c.key, { focusBack: companyRoleFocus(c.key) }) },
+  { label: "Edit posting…", divider: (c) => !c.tracked, when: (c) => c.live, run: (c) => editPosting(c.key, { focusBack: companyRoleFocus(c.key) }) },
+  { label: "Dismiss", divider: true, when: (c) => c.live && !c.tracked && c.job.status !== "archived", run: (c) => moveCompanyRole(c, "archived") },
+  { label: "Restore", divider: true, when: (c) => c.live && c.job.status === "archived", run: (c) => moveCompanyRole(c, "new") },
+];
+
+// list rows edit in place, cards in the dialog
+function editNextStep(c) {
+  const input = c.el.querySelector("[data-next-step]");
+  // narrow lists hide the column
+  if (input?.getClientRects().length) { input.focus(); return; }
+  openEditor({
+    title: "Next step", focusBack: recordFocus(`${trackerRowSelector(c)}[data-tracker-key="${CSS.escape(c.key)}"]`, "#tracker-title"),
+    fields: [{ name: "next_step", label: `Next step for ${c.job.title}`, value: c.job.next_step || "", maxlength: 1000 }],
+    save(changes) {
+      saveTrackerNextStep(c.key, changes.next_step ?? c.job.next_step ?? "", null);
+      return Promise.resolve("");
+    },
+  });
+}
 
 function trackerContext(el, table) {
   const key = el.dataset.trackerKey;
   const job = state.trackerData?.applications?.find((item) => item.dedupe_key === key);
   if (!job) return null;
-  const column = table ? [] : trackerApplications().filter((item) => item.status === job.status).map((item) => item.dedupe_key);
-  return { el, key, job, table, column, index: column.indexOf(key) };
+  const lane = el.closest(".board-lane");
+  const manual = Boolean(lane && lane.dataset.sorted === "order");
+  const column = manual ? [...lane.querySelectorAll(".board-card[data-tracker-key]")].map((card) => card.dataset.trackerKey) : [];
+  return { el, key, job, table, manual, column, index: column.indexOf(key) };
 }
+
+const reminderMenuItems = [
+  { label: "Done", run: (c) => completeReminder(c.reminder.id) },
+  { label: "Snooze…", run: (c) => openSnoozeMenu(c.reminder) },
+  { label: "Open", divider: true, run: (c) => navigate(jobHref(c.reminder.dedupe_key)) },
+  { label: "Open company", run: (c) => navigate(`/companies/${encodeURIComponent(c.reminder.company)}`) },
+  { label: "Delete", danger: true, divider: true, when: (c) => c.reminder.kind === "manual", run: (c) => deleteReminder(c.reminder) },
+];
 
 const profileMenuItems = [
   { label: "Move up", disabled: (c) => c.index === 0, run: (c) => moveProfileItem(c, c.index - 1) },
@@ -6204,6 +8405,13 @@ const profileMenuItems = [
   { label: "Rename", divider: true, when: (c) => c.kind === "fields", run: (c) => openProfileItem(c, '[data-profile-property="label"]') },
   { label: "Change group", when: (c) => c.kind === "fields", run: (c) => openProfileItem(c, '[data-profile-property="group"]') },
   { label: "Delete", danger: true, divider: true, run: (c) => deleteProfileItem(c) },
+];
+
+const rankChipItems = [
+  { label: "Edit…", run: (c) => editRankRule(c.rule) },
+  { label: (c) => c.rule.enabled ? "Pause" : "Enable", run: (c) => toggleRule(c.rule.id, !c.rule.enabled) },
+  { label: (c) => Number(c.rule.value) < 0 ? "Move to Boost" : "Move to Bury", run: (c) => flipRankRule(c.rule) },
+  { label: "Remove", danger: true, divider: true, run: (c) => deleteRule(c.rule) },
 ];
 
 const ruleMenuItems = [
@@ -6243,17 +8451,26 @@ const objectMenus = [
     ],
   },
   {
-    selector: ".rule-card[data-rule-id]", keyAttr: "data-rule-id", fallback: "#rules-title",
+    selector: ".rule-row[data-rule-id]", keyAttr: "data-rule-id", fallback: "#ranking-heading",
     label: (c) => c.rule.name,
     context(el) {
-      const list = state.rules || [];
-      const index = list.findIndex((item) => String(item.id) === el.dataset.ruleId);
-      return index < 0 ? null : { rule: list[index], index, count: list.length };
+      const rows = rankRules(state.rules || []).rows;
+      const index = rows.findIndex((item) => String(item.id) === el.dataset.ruleId);
+      return index < 0 ? null : { rule: rows[index], index, count: rows.length };
     },
     items: ruleMenuItems,
   },
   {
-    selector: ".profile-item[data-profile-ref]", keyAttr: "data-profile-ref", fallback: ".quick-fill-header h2",
+    selector: ".rank-chip[data-rule-id]", keyAttr: "data-rule-id", fallback: "#ranking-heading",
+    label: (c) => c.rule.pattern,
+    context(el) {
+      const rule = (state.rules || []).find((item) => String(item.id) === el.dataset.ruleId);
+      return rule ? { rule } : null;
+    },
+    items: rankChipItems,
+  },
+  {
+    selector: ".profile-item[data-profile-ref]", keyAttr: "data-profile-ref", fallback: "#you-heading, .quick-fill-header h2",
     label: (c) => c.name, context: profileContext, items: profileMenuItems,
   },
   {
@@ -6296,18 +8513,43 @@ const objectMenus = [
       return index < 0 ? null : { key: jobs[index].dedupe_key, job: jobs[index], index, count: jobs.length };
     },
     items: [
+      { label: "Open", run: (c) => navigate(jobHref(c.key)) },
+      { label: "Open original posting", when: (c) => c.job.url, run: (c) => openInNewTab(c.job.url) },
+      { label: "Open company", run: (c) => navigate(`/companies/${encodeURIComponent(c.job.company)}`) },
+      ...copyFieldItems,
+      { label: "Apply now", divider: true, run: (c) => applyNow(c.key) },
+      { label: "Mark applied", run: (c) => setTrackerStatus(c.key, "applied") },
       { label: "Move up", disabled: (c) => c.index === 0, run: (c) => reorderQueue(c.key, c.index - 1) },
       { label: "Move down", disabled: (c) => c.index === c.count - 1, run: (c) => reorderQueue(c.key, c.index + 1) },
       { label: "Move to top", disabled: (c) => c.index === 0, run: (c) => reorderQueue(c.key, 0) },
       { label: "Move to bottom", disabled: (c) => c.index === c.count - 1, run: (c) => reorderQueue(c.key, c.count - 1) },
-      { label: "Open original posting", when: (c) => c.job.url, run: (c) => openInNewTab(c.job.url) },
-      { label: "Open company", run: (c) => navigate(`/companies/${encodeURIComponent(c.job.company)}`) },
       { label: "Edit posting…", run: (c) => editPosting(c.key, { focusBack: recordFocus(`.queue-card[data-queue-key="${CSS.escape(c.key)}"]`, "#queue-title") }) },
-      ...copyFieldItems,
-      { label: "Save for later", divider: true, run: (c) => removeFromQueue(c.key) },
+      { label: "Later", divider: true, run: (c) => removeFromQueue(c.key) },
+      { label: "Remove from queue", run: (c) => backToInbox(c.key) },
       { label: "Hide permanently…", danger: true, divider: true, run: (c) => hideJobs([c.key], {
         trigger: document.querySelector(`.queue-card[data-queue-key="${CSS.escape(c.key)}"] button[data-menu-trigger]`),
         focus: focusAfterRemoval(queueJobs().map((job) => job.dedupe_key), [c.key], ".queue-card", "data-queue-key", "#queue-title, .empty-state h2"),
+      }) },
+    ],
+  },
+  {
+    selector: ".queue-card[data-saved-key]", keyAttr: "data-saved-key", fallback: "#later-title, #queue-title",
+    label: (c) => `${c.job.title}, ${c.job.company}`,
+    context(el) {
+      const job = savedJobs().find((item) => item.dedupe_key === el.dataset.savedKey);
+      return job ? { key: job.dedupe_key, job } : null;
+    },
+    items: [
+      { label: "Open", run: (c) => navigate(jobHref(c.key)) },
+      { label: "Open original posting", when: (c) => c.job.url, run: (c) => openInNewTab(c.job.url) },
+      { label: "Open company", run: (c) => navigate(`/companies/${encodeURIComponent(c.job.company)}`) },
+      ...copyFieldItems,
+      { label: "Back to queue", divider: true, run: (c) => queueSavedJob(c.key) },
+      { label: "Mark applied", run: (c) => setTrackerStatus(c.key, "applied") },
+      { label: "Remove from Later", run: (c) => backToInbox(c.key) },
+      { label: "Hide permanently…", danger: true, divider: true, run: (c) => hideJobs([c.key], {
+        trigger: document.querySelector(`.queue-card[data-saved-key="${CSS.escape(c.key)}"] button[data-menu-trigger]`),
+        focus: focusAfterRemoval(savedJobs().map((job) => job.dedupe_key), [c.key], ".queue-card[data-saved-key]", "data-saved-key", "#later-title, #queue-title"),
       }) },
     ],
   },
@@ -6316,11 +8558,20 @@ const objectMenus = [
     label: (c) => `${c.job.title}, ${c.job.company}`, context: (el) => trackerContext(el, false), items: trackerItems,
   },
   {
-    selector: ".tracker-table tr[data-tracker-key]", keyAttr: "data-tracker-key", fallback: "#tracker-title",
+    selector: ".tracker-row[data-tracker-key]", keyAttr: "data-tracker-key", fallback: "#tracker-title",
     label: (c) => `${c.job.title}, ${c.job.company}`, context: (el) => trackerContext(el, true), items: trackerItems,
   },
   {
-    selector: ".interview-list article[data-interview-id]", keyAttr: "data-interview-id", fallback: "#interviews-title",
+    selector: ".agenda-item[data-reminder-id], .calendar-chip[data-reminder-id]", keyAttr: "data-reminder-id", fallback: "#agenda-title, #tracker-title",
+    label: (c) => reminderTitle(c.reminder),
+    context(el) {
+      const reminder = reminderById(el.dataset.reminderId);
+      return reminder && { reminder };
+    },
+    items: reminderMenuItems,
+  },
+  {
+    selector: ".agenda-item[data-interview-id], .calendar-event[data-interview-id]", keyAttr: "data-interview-id", fallback: "#tracker-title",
     label: (c) => `${c.interview.company} interview`,
     context(el) {
       const interview = state.trackerData?.interviews?.find((item) => String(item.id) === el.dataset.interviewId);
@@ -6330,9 +8581,20 @@ const objectMenus = [
       { label: "Edit…", run: (c) => editInterview(c.interview) },
       { label: (c) => c.interview.cancelled_at ? "Mark as scheduled" : "Cancel interview", run: (c) => setInterviewCancelled(c.interview, !c.interview.cancelled_at) },
       { label: "Export .ics", divider: true, when: (c) => !c.interview.cancelled_at, run: (c) => { window.location.href = `/api/v1/interviews.ics?id=${c.interview.id}`; } },
-      { label: "Open company", divider: (c) => Boolean(c.interview.cancelled_at), run: (c) => navigate(`/companies/${encodeURIComponent(c.interview.company)}`) },
+      { label: "Open", divider: (c) => Boolean(c.interview.cancelled_at), run: (c) => navigate(jobHref(c.interview.dedupe_key)) },
+      { label: "Open company", run: (c) => navigate(`/companies/${encodeURIComponent(c.interview.company)}`) },
       { label: "Delete…", danger: true, divider: true, run: (c) => deleteInterview(c.interview) },
     ],
+  },
+  {
+    selector: ".company-job[data-company-job]", keyAttr: "data-company-job", fallback: "#company-title",
+    label: (c) => c.job.title,
+    context(el) {
+      const job = state.companiesData?.company?.postings?.find((item) => item.dedupe_key === el.dataset.companyJob);
+      // closed postings live outside the inbox, so they only open and copy
+      return job && { el, key: job.dedupe_key, job, tracked: isApplication(job), live: Boolean(trackedJob(job.dedupe_key)) };
+    },
+    items: companyRoleItems,
   },
   {
     selector: ".contact-row[data-contact-id]", keyAttr: "data-contact-id", fallback: "#company-contacts-title",
@@ -6387,6 +8649,7 @@ function menuItemsFor(type, context, { palette = false } = {}) {
     label: typeof item.label === "function" ? item.label(context) : item.label,
     shortcut: item.shortcut, divider: typeof item.divider === "function" ? item.divider(context) : item.divider, danger: item.danger,
     hint: typeof item.hint === "function" ? item.hint(context) : item.hint,
+    icon: typeof item.icon === "function" ? item.icon(context) : item.icon,
     checked: item.checked?.(context), disabled: Boolean(item.disabled?.(context)),
     run: () => item.run(context),
   }));
@@ -6412,15 +8675,16 @@ function resolveObjectMenu(target) {
     if (!context) return null;
     const items = menuItemsFor(type, context);
     const value = el.getAttribute(type.keyAttr);
-    const focusTarget = (node) => node.matches(".job-row") ? node : node.querySelector("button[data-menu-trigger]");
+    // chips and events are their own trigger
+    const focusTarget = (node) => node.matches(".job-row, [data-menu-trigger]") ? node : node.querySelector("button[data-menu-trigger]") || node.querySelector("button, a[href]");
     const doc = el.ownerDocument;
     const inside = el.contains(doc.activeElement) && doc.activeElement !== doc.body ? doc.activeElement : null;
     // the object may rerender or leave
     const refocus = () => {
-      const again = doc.querySelector(`${type.selector}[${type.keyAttr}="${CSS.escape(value)}"]`) || doc.querySelector(type.selector);
+      const again = doc.querySelector(`:is(${type.selector})[${type.keyAttr}="${CSS.escape(value)}"]`) || doc.querySelector(type.selector);
       (again ? focusTarget(again) : doc.querySelector(type.fallback))?.focus({ preventScroll: true });
     };
-    const trigger = el.querySelector("[data-menu-trigger]");
+    const trigger = el.matches("[data-menu-trigger]") ? el : el.querySelector("[data-menu-trigger]");
     return { label: type.label(context), items, anchor: trigger || el, align: trigger ? "end" : "start", returnTo: inside || focusTarget(el), refocus };
   }
   return null;
@@ -6431,7 +8695,7 @@ function selectAllShortcut() {
   if (routeRoot() === "inbox" && state.loaded) { selectAllInbox(); return true; }
   const name = activeRowList();
   const active = document.activeElement;
-  if (!name || !(active === document.body || active?.closest?.(".queue-page, .applications-section"))) return false;
+  if (!name || !(active === document.body || active?.closest?.(".queue-page, .tracker-main"))) return false;
   selectAllRows(name);
   return true;
 }
@@ -6446,7 +8710,7 @@ document.addEventListener("scroll", () => {
 
 // shift-click shouldnt select text
 document.addEventListener("mousedown", (event) => {
-  if (event.shiftKey && event.target.closest(".queue-card[data-queue-key], .tracker-table tbody tr[data-tracker-key], .board-card[data-tracker-key]") && !event.target.closest(rowControls)) event.preventDefault();
+  if (event.shiftKey && event.target.closest(".queue-card[data-queue-key], .tracker-row[data-tracker-key], .board-card[data-tracker-key]") && !event.target.closest(rowControls)) event.preventDefault();
 });
 
 function shortcutScopeAllows(event) {
@@ -6457,10 +8721,9 @@ function handleGlobalKeydown(event) {
   if (confirmDialog.open || editDialog.open) return; // escape must reach the dialog
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); openCommand(document.activeElement); return; }
   if (matchShortcut(event, "Mod+Z") && shortcutScopeAllows(event)) { event.preventDefault(); runUndo(undoStack.pop()); return; }
-  if (matchShortcut(event, "Mod+A") && shortcutScopeAllows(event) && !commandDialog.open && !shortcutDialog.open && !filterDialog.open && selectAllShortcut()) { event.preventDefault(); return; }
+  if (matchShortcut(event, "Mod+A") && shortcutScopeAllows(event) && !commandDialog.open && !filterDialog.open && selectAllShortcut()) { event.preventDefault(); return; }
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if (commandDialog.open || shortcutDialog.open || filterDialog.open || !shortcutScopeAllows(event)) return;
-  if (event.key === "?") { event.preventDefault(); openShortcuts(document.activeElement); return; }
+  if (commandDialog.open || filterDialog.open || !shortcutScopeAllows(event)) return;
   if (matchShortcut(event, "u")) { event.preventDefault(); runUndo(undoStack.pop()); return; }
   const now = performance.now();
   const key = event.key.toLowerCase();
@@ -6528,6 +8791,8 @@ document.addEventListener("click", (event) => {
   }
   const copyMenu = event.target.closest("[data-copy-menu]");
   if (copyMenu) { toggleMenu(copyMenu, copyMenuItems(), { label: "Copy jobs" }); return; }
+  const sortMenu = event.target.closest("[data-sort-menu]");
+  if (sortMenu) { toggleMenu(sortMenu, sortMenuItems(), { label: "Sort jobs" }); return; }
   if (event.target.closest("[data-copy-selected]")) {
     copyInboxJobs(filteredJobs().filter((job) => state.selectedKeys.has(job.dedupe_key)), { finishSelection: true }); return;
   }
@@ -6542,9 +8807,56 @@ document.addEventListener("click", (event) => {
     event.preventDefault(); navigate(route.href); return;
   }
   const trackerView = event.target.closest("[data-tracker-view]");
-  if (trackerView) { state.trackerView = trackerView.dataset.trackerView; syncTrackerUrl(); renderTracker({ focus: true }); return; }
-  const trackerSort = event.target.closest("[data-tracker-sort]");
-  if (trackerSort) { state.trackerSort = trackerSort.dataset.trackerSort; syncTrackerUrl(); renderTracker(); return; }
+  if (trackerView) {
+    const view = trackerView.dataset.trackerView;
+    if (view !== state.trackerView) { state.trackerView = view; syncTrackerUrl(); renderTracker(); }
+    document.querySelector(`[data-tracker-view="${view}"]`)?.focus({ preventScroll: true });
+    return;
+  }
+  if (event.target.closest("[data-tracker-search]")) {
+    const open = !(state.trackerSearchOpen || state.trackerQuery);
+    state.trackerSearchOpen = open;
+    if (!open && state.trackerQuery) { state.trackerQuery = ""; syncTrackerUrl({ replace: true }); }
+    renderTracker();
+    document.querySelector(open ? "#tracker-search" : "[data-tracker-search]")?.focus();
+    return;
+  }
+  const trackerFilter = event.target.closest("[data-tracker-filter]");
+  if (trackerFilter) { toggleMenu(trackerFilter, trackerFilterItems(), { label: "Filter" }); return; }
+  const trackerSortMenu = event.target.closest("[data-tracker-sort-menu]");
+  if (trackerSortMenu) { toggleMenu(trackerSortMenu, trackerSortItems(), { label: "Sort" }); return; }
+  const trackerDisplayButton = event.target.closest("[data-tracker-display]");
+  if (trackerDisplayButton) { toggleDisplayPanel(trackerDisplayButton, event.detail === 0); return; }
+  if (event.target.closest("[data-tracker-clear]")) {
+    state.trackerStatus = "all"; state.trackerQuery = ""; state.trackerSearchOpen = false;
+    syncTrackerUrl(); renderTracker({ focus: true }); return;
+  }
+  const trackerFold = event.target.closest("[data-tracker-fold]");
+  if (trackerFold) { toggleFold(trackerFold.dataset.trackerFold); return; }
+  const trackerWeek = event.target.closest("[data-tracker-week]");
+  if (trackerWeek) { state.trackerWeeks.set(trackerWeek.dataset.trackerWeek, trackerWeek.getAttribute("aria-expanded") !== "true"); renderTracker(); return; }
+  const calendarDay = event.target.closest("[data-calendar-day]");
+  if (calendarDay) { state.calendarDay = Number(calendarDay.dataset.calendarDay); renderTracker(); return; }
+  if (event.target.closest("[data-calendar-more]")) { state.calendarAllDayOpen = !state.calendarAllDayOpen; renderTracker(); return; }
+  const trackerStack = event.target.closest("[data-tracker-stack]");
+  if (trackerStack) {
+    const id = trackerStack.dataset.trackerStack;
+    if (!state.trackerStacks.delete(id)) state.trackerStacks.add(id);
+    renderTracker(); return;
+  }
+  const reminderDone = event.target.closest("[data-reminder-done]");
+  if (reminderDone) { completeReminder(reminderDone.dataset.reminderDone); return; }
+  const reminderSnooze = event.target.closest("[data-reminder-snooze]");
+  if (reminderSnooze) {
+    const reminder = reminderById(reminderSnooze.dataset.reminderSnooze);
+    if (reminder) toggleMenu(reminderSnooze, snoozeItems(reminder), { label: "Snooze" });
+    return;
+  }
+  const agendaAdd = event.target.closest("[data-agenda-add]");
+  if (agendaAdd) { toggleMenu(agendaAdd, agendaAddItems(), { label: "Add" }); return; }
+  const calendarStep = event.target.closest("[data-calendar-step]");
+  if (calendarStep) { stepCalendar(Number(calendarStep.dataset.calendarStep)); return; }
+  if (event.target.closest("[data-calendar-today]")) { stepCalendar(0); return; }
   if (event.target.closest("[data-export-tracker]")) { exportTrackerCsv(); return; }
   if (event.target.closest("[data-retry-tracker]")) { state.trackerData = null; state.trackerError = ""; loadTrackerData(); return; }
   if (event.target.closest("[data-retry-companies]")) { state.companiesData = null; state.companiesError = ""; loadCompanies(); return; }
@@ -6554,32 +8866,60 @@ document.addEventListener("click", (event) => {
   if (addLinkButton) { addCompanyLink(addLinkButton); return; }
   if (event.target.closest("[data-restore-company]") && state.companiesData?.company) { setCompanyHidden({ company: state.companiesData.company, detail: true }, false); return; }
   if (event.target.closest("[data-clear-company-filters]")) {
-    state.companyQuery = ""; state.companyShow = "all"; syncCompaniesUrl(); renderCompanies();
-    document.querySelector("#company-search")?.focus(); return;
+    state.companyQuery = ""; state.companyShow = "all"; state.companySearchOpen = false; syncCompaniesUrl(); renderCompanies();
+    document.querySelector('[data-company-show="all"]')?.focus(); return;
+  }
+  const companyShowTab = event.target.closest("[data-company-show]");
+  if (companyShowTab) { showCompanies(companyShowTab.dataset.companyShow); return; }
+  if (event.target.closest("[data-company-search]")) {
+    const open = !(state.companySearchOpen || state.companyQuery);
+    state.companySearchOpen = open;
+    if (!open && state.companyQuery) { state.companyQuery = ""; syncCompaniesUrl(); }
+    renderCompanies();
+    document.querySelector(open ? "#company-search" : "[data-company-search]")?.focus();
+    return;
+  }
+  const companyFilterButton = event.target.closest("[data-company-filter]");
+  if (companyFilterButton) { toggleMenu(companyFilterButton, companyFilterItems(), { label: "Filter" }); return; }
+  const companySortButton = event.target.closest("[data-company-sort]");
+  if (companySortButton) { toggleMenu(companySortButton, companySortItems(), { label: "Sort" }); return; }
+  const companyMoreButton = event.target.closest("[data-company-more]");
+  if (companyMoreButton) { toggleMenu(companyMoreButton, companyMoreItems(), { label: "Companies" }); return; }
+  if (event.target.closest("[data-import-linkedin]")) { document.querySelector("#linkedin-csv")?.click(); return; }
+  const companyGroup = event.target.closest("[data-company-group]");
+  if (companyGroup) {
+    // no rerender, a note may be mid save
+    const open = companyGroup.getAttribute("aria-expanded") !== "true";
+    if (open) state.companyFolds.delete(companyGroup.dataset.companyGroup);
+    else state.companyFolds.add(companyGroup.dataset.companyGroup);
+    companyGroup.setAttribute("aria-expanded", String(open));
+    companyGroup.closest(".company-group").querySelector(".company-jobs").hidden = !open;
+    return;
+  }
+  if (event.target.closest("[data-timeline-more]")) {
+    state.companyTimelineAll = !state.companyTimelineAll;
+    refreshCompanyTimeline();
+    document.querySelector("[data-timeline-more]")?.focus();
+    return;
+  }
+  if (event.target.closest("[data-company-hide]") && state.companiesData?.company) {
+    const company = state.companiesData.company;
+    setCompanyHidden({ company, detail: true }, !company.hidden);
+    return;
   }
   if (event.target.closest("[data-retry-rules]")) { state.rules = null; state.rulesError = ""; loadRules(); return; }
   const undoRule = event.target.closest("[data-undo-rule-action]");
   if (undoRule) { undoRuleAction(Number(undoRule.dataset.undoRuleAction)); return; }
   const startSession = event.target.closest("[data-start-session]");
   if (startSession && startSession.getAttribute("aria-disabled") !== "true") { startApplySession(); return; }
-  const queueMove = event.target.closest("[data-queue-move]");
-  if (queueMove) {
-    const jobs = queueJobs();
-    const index = jobs.findIndex((job) => job.dedupe_key === queueMove.dataset.queueKey);
-    reorderQueue(queueMove.dataset.queueKey, index + (queueMove.dataset.queueMove === "up" ? -1 : 1));
-    return;
-  }
+  const queueApply = event.target.closest("[data-queue-apply]");
+  if (queueApply) { applyNow(queueApply.dataset.queueApply); return; }
+  const queueApplied = event.target.closest("[data-queue-applied]");
+  if (queueApplied) { setTrackerStatus(queueApplied.dataset.queueApplied, "applied"); return; }
   const queueRemove = event.target.closest("[data-queue-remove]");
   if (queueRemove) { removeFromQueue(queueRemove.dataset.queueRemove); return; }
-  const queueHide = event.target.closest("[data-queue-hide]");
-  if (queueHide) {
-    const key = queueHide.dataset.queueHide;
-    hideJobs([key], {
-      trigger: queueHide,
-      focus: focusAfterRemoval(queueJobs().map((job) => job.dedupe_key), [key], ".queue-card", "data-queue-key", "#queue-title, .empty-state h2"),
-    });
-    return;
-  }
+  const queueOut = event.target.closest("[data-queue-out], [data-saved-out]");
+  if (queueOut) { backToInbox(queueOut.dataset.queueOut || queueOut.dataset.savedOut); return; }
   if (event.target.closest("[data-session-retry-check]")) {
     if (state.applySession) {
       state.applySession.checkError = "";
@@ -6589,11 +8929,6 @@ document.addEventListener("click", (event) => {
     return;
   }
   if (event.target.closest("[data-session-apply]")) { openSessionApplication(); return; }
-  if (event.target.closest("[data-session-see-requirements]")) {
-    const section = document.querySelector('.apply-session .parsed-section[data-section-key="requirements"]');
-    if (section) { section.open = true; section.scrollIntoView({ behavior: document.documentElement.dataset.motion === "reduce" ? "auto" : "smooth", block: "start" }); }
-    return;
-  }
   if (event.target.closest("[data-session-applied]")) { markSessionApplied(); return; }
   if (event.target.closest("[data-session-not-yet]")) { if (state.applySession) state.applySession.awaitingReturn = ""; renderApplySession({ focus: true }); return; }
   if (event.target.closest("[data-session-skip]")) { advanceApplySession(); return; }
@@ -6602,18 +8937,12 @@ document.addEventListener("click", (event) => {
   if (event.target.closest("[data-session-reload]")) { state.sessionLoad = ""; renderApplySession({ focus: true }); return; }
   if (event.target.closest("[data-session-end]")) { endApplySession(); return; }
   if (event.target.closest("[data-session-save-later]")) { saveSessionJobForLater(); return; }
-  const sessionRemove = event.target.closest("[data-session-remove]");
-  if (sessionRemove) { removeSessionJob(sessionRemove); return; }
-  const queueFilter = event.target.closest("[data-queue-filter]");
-  if (queueFilter) { setQueueView(queueFilter.dataset.queueFilter); return; }
+  if (event.target.closest("[data-session-remove]")) { removeSessionJob(); return; }
+  if (event.target.closest("[data-session-closed]")) { closeSessionPosting(); return; }
+  const sessionMore = event.target.closest("[data-session-more]");
+  if (sessionMore) { toggleMenu(sessionMore, sessionMoreItems(), { label: "More for this job" }); return; }
   const savedQueue = event.target.closest("[data-saved-queue]");
   if (savedQueue) { queueSavedJob(savedQueue.dataset.savedQueue); return; }
-  const savedHide = event.target.closest("[data-saved-hide]");
-  if (savedHide) {
-    const key = savedHide.dataset.savedHide;
-    hideJobs([key], { trigger: savedHide, focus: focusAfterRemoval(savedJobs().map((job) => job.dedupe_key), [key], ".saved-card", "data-saved-key", "#queue-title") });
-    return;
-  }
   const row = event.target.closest(".job-row[data-job-key]");
   if (row) { handleRowSelection(row, event); return; }
   const companyRole = event.target.closest(".company-role[data-job-key]");
@@ -6631,18 +8960,20 @@ document.addEventListener("click", (event) => {
     return;
   }
   const statusAction = event.target.closest("[data-status-action]");
-  if (statusAction && statusAction.getAttribute("aria-disabled") !== "true") { performDecision(statusAction.dataset.statusAction, statusAction.dataset.statusAction === "saved" ? "Saved" : "Queued"); return; }
+  if (statusAction && statusAction.getAttribute("aria-disabled") !== "true") { performDecision(statusAction.dataset.statusAction, DECISION_LABELS[statusAction.dataset.statusAction] || "Updated"); return; }
   const apply = event.target.closest("[data-apply-now]");
   if (apply && apply.getAttribute("aria-disabled") !== "true") {
     const job = state.jobs.find((candidate) => candidate.dedupe_key === state.selectedKey);
     if (job && applicationUrl(job)) { openInNewTab(applicationUrl(job)); performDecision("applying", "Opened"); }
     return;
   }
+  const stackBox = event.target.closest("[data-stack-select]");
+  if (stackBox) { selectStack(stackBox.dataset.stackSelect); return; }
   const rowBox = event.target.closest("[data-row-select]");
   if (rowBox) { pickRow(rowBox.dataset.rowSelect, rowBox.value, event, true); return; }
   const allBox = event.target.closest("[data-row-select-all]");
   if (allBox) { if (allBox.checked) selectAllRows(allBox.dataset.rowSelectAll); else clearRows(allBox.dataset.rowSelectAll); return; }
-  const pickable = event.target.closest(".queue-card[data-queue-key], .tracker-table tbody tr[data-tracker-key], .board-card[data-tracker-key]");
+  const pickable = event.target.closest(".queue-card[data-queue-key], .tracker-row[data-tracker-key], .board-card[data-tracker-key]");
   if (pickable && !event.target.closest(rowControls) && !window.getSelection()?.toString()) {
     pickRow(pickable.matches(".queue-card") ? "queue" : "tracker", pickable.dataset.queueKey || pickable.dataset.trackerKey, event, false);
     return;
@@ -6696,7 +9027,6 @@ document.addEventListener("click", (event) => {
   if (event.target.closest("[data-retry-overview]")) { loadOverview(state.selectedKey, { force: true }); return; }
   if (event.target.closest("[data-generate-overview]")) { loadOverview(state.selectedKey); if (routeRoot() === "inbox") renderSelectedJob(); else if (window.location.pathname.startsWith("/queue/session/")) renderApplySession(); return; }
   if (event.target.closest("[data-open-command]")) { openCommand(event.target.closest("[data-open-command]")); return; }
-  if (event.target.closest("[data-open-shortcuts]")) { openShortcuts(event.target.closest("[data-open-shortcuts]")); return; }
   if (event.target.closest("[data-quick-fill-toggle]")) { state.quickFillOpen ? closeQuickFill() : openQuickFill(); return; }
   const close = event.target.closest("[data-close-dialog]");
   if (close) { close.closest("dialog")?.close(); return; }
@@ -6716,9 +9046,27 @@ function boardApplication(item) {
 function boardSlot({ list, item, origin }) {
   const job = boardApplication(item);
   if (!job || list === origin?.list) return origin?.index ?? 0;
-  const status = boardStatusOf(list);
-  return sortedInsertIndex(trackerApplications().filter((app) => app.status === status), job, status, state.trackerSort);
+  const lane = list.closest(".board-lane");
+  // date lanes place by date anyway
+  if (lane?.dataset.sorted !== "order") return 0;
+  return sortedInsertIndex(trackerApplications().filter((app) => trackerLane(app) === lane.dataset.lane), job, boardStatusOf(list), state.trackerSort);
 }
+
+// one list per lane, the lifted card keeps its own
+function boardDropLists() {
+  const lifted = document.querySelector(".board-card.is-lifted");
+  const pointer = lifted?.style.position === "fixed";
+  return [...document.querySelectorAll(".tracker-board > .board-lane")].flatMap((lane) => {
+    if (lifted && lane.contains(lifted)) return [lifted.parentElement];
+    // no reply is worked out, not set
+    if (lane.dataset.lane === "no_reply") return [];
+    if (lane.classList.contains("is-folded") && !pointer) return [];
+    const list = lane.querySelector(".board-list:not([hidden])") || (pointer ? lane.querySelector(".board-list") : null);
+    return list ? [list] : [];
+  });
+}
+
+const laneName = (list) => LANE_LABELS[list.closest(".board-lane")?.dataset.lane] || "";
 
 async function putBoardOrder(status, keys) {
   const response = await secureWrite("/api/v1/tracker/board-order", {
@@ -6817,7 +9165,7 @@ function placeOnBoard(key, status, visible, index, { animate = true } = {}) {
   if (from === status) {
     const saved = saveBoardOrder(status, order, before.get(status));
     renderBoardMove(animate);
-    const shown = trackerApplications().filter((app) => app.status === status).map((app) => app.dedupe_key);
+    const shown = trackerApplications().filter((app) => trackerLane(app) === trackerLane(job)).map((app) => app.dedupe_key);
     offerMoveSnackbar(moveAnnouncement(shown.indexOf(key), shown.length), "board-move", { message: "Board move", keys: touched, run: () => {
       restore(exactly);
       saveBoardOrder(status, before.get(status), order).then((error) => showSnackbar(error ? boardOrderError(error) : "Board move undone."));
@@ -6830,8 +9178,17 @@ function placeOnBoard(key, status, visible, index, { animate = true } = {}) {
 }
 
 function dropOnBoard({ key, to, keyboard }) {
-  const visible = [...to.list.querySelectorAll(":scope > .board-card[data-tracker-key]")].map((card) => card.dataset.trackerKey);
-  placeOnBoard(key, boardStatusOf(to.list), visible, visible.indexOf(key), { animate: Boolean(keyboard) });
+  const lane = to.list.closest(".board-lane");
+  const status = boardStatusOf(to.list);
+  if (lane.dataset.sorted !== "order") {
+    // a date lane only takes the status
+    const job = state.trackerData?.applications?.find((app) => app.dedupe_key === key);
+    if (job && job.status !== status) setTrackerStatus(key, status);
+    else renderTracker();
+  } else {
+    const visible = [...to.list.querySelectorAll(":scope > .board-card[data-tracker-key]")].map((card) => card.dataset.trackerKey);
+    placeOnBoard(key, status, visible, visible.indexOf(key), { animate: Boolean(keyboard) });
+  }
   return document.querySelector(`.board-card[data-tracker-key="${CSS.escape(key)}"]`);
 }
 
@@ -6888,17 +9245,17 @@ bindProfileDrag(document);
 
 bindDrag({
   handle: ".board-drag-handle", item: ".board-card[data-tracker-key]",
-  lists: () => [...document.querySelectorAll(".board-column > div")],
-  zone: (list) => list.closest(".board-column"),
+  lists: boardDropLists,
+  zone: (list) => list.closest(".board-lane"),
   key: (item) => item.dataset.trackerKey,
   find: (key) => document.querySelector(`.board-card[data-tracker-key="${CSS.escape(key)}"]`),
   keyboardSlot: boardSlot,
   drop: dropOnBoard,
   announce,
-  lifted: (at) => `Picked up, ${statusLabel(boardStatusOf(at.list))}, position ${at.index + 1} of ${at.count}. Use the arrow keys to move, Space to drop, Escape to cancel.`,
-  moved: (at) => `${statusLabel(boardStatusOf(at.list))}, position ${at.index + 1} of ${at.count}.`,
-  dropped: (at) => `Dropped, still ${statusLabel(boardStatusOf(at.list))}, position ${at.index + 1} of ${at.count}.`,
-  cancelled: (at) => `Move cancelled, back in ${statusLabel(boardStatusOf(at.list))}.`,
+  lifted: (at) => `Picked up, ${laneName(at.list)}, position ${at.index + 1} of ${at.count}. Use the arrow keys to move, Space to drop, Escape to cancel.`,
+  moved: (at) => `${laneName(at.list)}, position ${at.index + 1} of ${at.count}.`,
+  dropped: (at) => `Dropped, still ${laneName(at.list)}, position ${at.index + 1} of ${at.count}.`,
+  cancelled: (at) => `Move cancelled, back in ${laneName(at.list)}.`,
 });
 
 function searchInbox(value) {
@@ -6932,22 +9289,17 @@ document.addEventListener("input", (event) => {
   } else if (event.target.id === "company-note") {
     const { key, name: company } = state.companiesData?.company || {};
     const body = event.target.value;
-    if (document.querySelector("#company-note-state")) document.querySelector("#company-note-state").textContent = "Unsaved changes";
+    if (document.querySelector("#company-note-state")) document.querySelector("#company-note-state").textContent = "";
     clearTimeout(state.companyNoteTimer);
     state.companyNoteDraft = { key, body };
+    state.companyNoteLocal = { key, body };
     state.companyNoteTimer = setTimeout(() => { state.companyNoteDraft = null; queueCompanyNote(key, company, body); }, 600);
   }
 });
 
 document.addEventListener("change", (event) => {
-  if (event.target.id === "job-sort") { state.sort = event.target.value; state.scrollTop = 0; syncInboxUrl(); renderInbox(); }
-  else if (event.target.id === "tracker-status") { state.trackerStatus = event.target.value; syncTrackerUrl(); renderTracker(); }
-  else if (event.target.id === "tracker-sort") { state.trackerSort = event.target.value; syncTrackerUrl(); renderTracker(); document.querySelector("#tracker-sort")?.focus(); }
-  else if (event.target.matches("[data-board-status-select]")) setTrackerStatus(event.target.dataset.boardStatusSelect, event.target.value);
-  else if (event.target.matches("[data-tracker-status-select]")) setTrackerStatus(event.target.dataset.trackerStatusSelect, event.target.value);
-  else if (event.target.matches("[data-job-status-select]")) setTrackerStatus(event.target.dataset.jobStatusSelect, event.target.value);
-  else if (event.target.id === "company-show") { state.companyShow = companyFilter(event.target.value); syncCompaniesUrl(); renderCompanyResults(); }
-  else if (event.target.id === "linkedin-csv") { const file = event.target.files?.[0]; event.target.value = ""; importLinkedInCsv(file); }
+  if (event.target.matches("[data-job-status-select]")) setTrackerStatus(event.target.dataset.jobStatusSelect, event.target.value);
+  else if (event.target.id === "linkedin-csv") { const file = event.target.files?.[0]; event.target.value = ""; importConnections(file); }
   else if (event.target.matches("[data-rule-toggle]")) toggleRule(Number(event.target.dataset.ruleToggle), event.target.checked);
   else if (event.target.matches("#edit-dialog select[name='kind']")) {
     const help = document.querySelector("#edit-value-help");
@@ -6959,14 +9311,17 @@ document.addEventListener("load", (event) => {
   if (event.target instanceof HTMLImageElement && event.target.closest(".job-logo, .detail-company-logo, .company-monogram")) {
     const logo = event.target.parentElement;
     if (!event.target.naturalWidth) return;
+    shownLogos.add(event.target.getAttribute("src"));
     logo.classList.add("has-logo");
     if (logo.hasAttribute("data-logo-light")) logo.classList.add("logo-needs-light");
+    sampleLogoTint(event.target);
   }
 }, true);
 
 document.addEventListener("error", (event) => {
   if (event.target instanceof HTMLImageElement && event.target.closest(".job-logo, .detail-company-logo, .company-monogram")) {
     event.target.hidden = true;
+    shownLogos.delete(event.target.getAttribute("src"));
     event.target.parentElement.classList.remove("has-logo", "logo-needs-light");
   }
 }, true);
@@ -6974,7 +9329,7 @@ document.addEventListener("error", (event) => {
 // starts one undoable edit
 document.addEventListener("focusin", (event) => {
   if (event.target.id === "job-notes") {
-    const key = document.querySelector("#inbox-reading-pane")?.dataset.jobKey;
+    const key = event.target.closest("[data-job-key]")?.dataset.jobKey;
     const job = key && state.jobs.find((candidate) => candidate.dedupe_key === key);
     if (job) textSessions.begin(`notes:${key}`, job.notes || "");
   } else if (event.target.id === "company-note") {
@@ -6986,7 +9341,7 @@ document.addEventListener("focusin", (event) => {
 document.addEventListener("focusout", (event) => {
   if (event.target.matches("[data-next-step]")) saveTrackerNextStep(event.target.dataset.nextStep, event.target.value, event.target);
   else if (event.target.id === "job-notes") {
-    const key = document.querySelector("#inbox-reading-pane")?.dataset.jobKey;
+    const key = event.target.closest("[data-job-key]")?.dataset.jobKey;
     if (key) settleNotes(key);
   } else if (event.target.id === "company-note") {
     const company = state.companiesData?.company;
@@ -6997,9 +9352,7 @@ document.addEventListener("focusout", (event) => {
 document.addEventListener("submit", (event) => {
   if (event.target.id === "capture-form") { event.preventDefault(); submitCapture(); }
   if (event.target.id === "edit-form") { event.preventDefault(); submitEditor(); }
-  if (event.target.id === "interview-form") { event.preventDefault(); submitInterview(event.target); }
   if (event.target.id === "contact-form") { event.preventDefault(); submitContact(event.target); }
-  if (event.target.id === "rule-form") { event.preventDefault(); submitRule(event.target); }
 });
 
 document.addEventListener("paste", (event) => {
@@ -7042,7 +9395,7 @@ confirmDialog.addEventListener("close", () => {
   resolve?.(confirmDialog.returnValue === "confirm");
 });
 
-for (const dialog of [commandDialog, shortcutDialog, filterDialog, captureDialog, confirmDialog]) {
+for (const dialog of [commandDialog, filterDialog, captureDialog, confirmDialog]) {
   dialog.addEventListener("close", restoreDialogTrigger);
   dialog.addEventListener("click", (event) => {
     if (event.target !== dialog) return;
@@ -7050,11 +9403,6 @@ for (const dialog of [commandDialog, shortcutDialog, filterDialog, captureDialog
     if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
   });
 }
-
-// toggle doesnt bubble
-routeView.addEventListener("toggle", (event) => {
-  if (event.target.matches?.(".interview-past")) state.pastInterviewsOpen = event.target.open;
-}, true);
 
 bindQuickFillSurface(quickFillSheet);
 bindObjectMenus(resolveObjectMenu);
@@ -7088,12 +9436,13 @@ async function resumeFromIdle() {
   }
 }
 document.addEventListener("visibilitychange", resumeFromIdle);
+document.addEventListener("visibilitychange", refreshScanFooter);
 window.addEventListener("focus", resumeFromIdle);
 window.addEventListener("online", () => { updateOfflineState(); loadInbox(); });
 window.addEventListener("offline", updateOfflineState);
 
 history.scrollRestoration = "manual";
-if (window.location.pathname === "/" || window.location.pathname === "/index.html") navigate("/inbox", { replace: true }); else renderRoute();
+if (window.location.pathname === "/" || window.location.pathname === "/index.html") navigate(readStart(storedValue(START_KEY)), { replace: true }); else renderRoute();
 
 const shareParams = new URLSearchParams(window.location.search);
 const sharedUrl = shareParams.get("share_url") || shareParams.get("url") || (shareParams.get("text") || "").match(/https:\/\/\S+/)?.[0];
