@@ -241,6 +241,10 @@ def _run(args, settings, drains, stats) -> int:
                 log.info("no new matches")
                 return 0
 
+            # no ntfy at all is a choice, half of one is a mistake
+            if not base and not topic:
+                log.info("ntfy not set up; %d matches are in the dashboard only", len(pending))
+                return 0
             if not base or not topic:
                 log.error("NTFY_URL/NTFY_TOPIC not set; %d matches unsent", len(pending))
                 return 4
