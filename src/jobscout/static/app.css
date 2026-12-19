@@ -1152,9 +1152,10 @@ body > .visually-hidden {
 
 /* --- inbox --- */
 
+/* clip, not hidden: focus and scrollIntoView can't slide the page under the search bar */
 .route-view:has(> .inbox-page) {
   padding: 0;
-  overflow: hidden;
+  overflow: clip;
 }
 
 .inbox-page {
@@ -2105,15 +2106,17 @@ a.company-name {
   box-shadow: var(--elev-raised);
   content: "";
   pointer-events: none;
-  transform-origin: 0 100%;
 }
 
+/* fixed offsets, so a wide pane doesn't swing its corners off the bottom */
 .reading-stack::before {
-  rotate: 2.8deg;
+  translate: 10px 7px;
+  rotate: 0.5deg;
 }
 
 .reading-stack::after {
-  rotate: 1.4deg;
+  translate: 5px 3px;
+  rotate: 0.25deg;
 }
 
 .reading-pane {
@@ -2459,6 +2462,11 @@ a.company-name {
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* scores alone sit at reading width instead of floating right */
+.dossier-brief.no-brief {
+  grid-template-columns: minmax(0, 420px);
+}
+
 .brief-main {
   min-width: 0;
 }
@@ -2638,17 +2646,17 @@ a.company-name {
   font: var(--type-label-m);
 }
 
-/* notes on a legal pad: ruled every 26px, a double margin line */
+/* notes on a legal pad, kept faint: rules every 26px and one margin line */
 .notes-pad textarea {
   display: block;
   width: 100%;
   min-height: 156px;
-  padding: 0 var(--s-4) 0 54px;
+  padding: 0 var(--s-4) 0 40px;
   border: 0;
   border-radius: var(--r-md);
   background:
-    linear-gradient(to right, transparent 38px, var(--accent-line) 38px 39px, transparent 39px 41px, var(--accent-line) 41px 42px, transparent 42px) local,
-    repeating-linear-gradient(to bottom, transparent 0 25px, var(--line-default) 25px 26px) local,
+    linear-gradient(to right, transparent 26px, color-mix(in srgb, var(--accent-line) 28%, transparent) 26px 27px, transparent 27px) local,
+    repeating-linear-gradient(to bottom, transparent 0 25px, color-mix(in srgb, var(--line-default) 35%, transparent) 25px 26px) local,
     var(--bg-inset);
   color: var(--fg-primary);
   font: 400 15px/26px var(--font-sans);
@@ -2704,6 +2712,12 @@ a.company-name {
 
 .status-line .status-editor {
   margin-left: auto;
+}
+
+/* the picker already names the status, so it leads */
+.status-line:not(:has(strong)) .status-editor {
+  order: -1;
+  margin-left: 0;
 }
 
 .status-line .status-editor select {
@@ -4420,7 +4434,7 @@ a.company-name {
 .route-view:has(> .tracker-page:not([data-view="list"])) {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: clip;
   padding-bottom: var(--s-5);
 }
 

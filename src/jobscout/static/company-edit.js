@@ -176,6 +176,31 @@ export function mainLocation(company) {
   return best;
 }
 
+// tidy one feed's place string for display: "US, CA, Santa Clara, United States" reads "Santa Clara, CA"
+const US_TAIL = /,\s*(united states( of america)?|usa|us)\s*$/i;
+const WORKDAY_US = /^(?:US|USA)\s*,\s*([A-Z]{2})\s*,\s*(.+)$/;
+
+function tidyPlace(place) {
+  let text = place.replace(/\s+/g, " ").trim().replace(US_TAIL, "").trim();
+  const workday = WORKDAY_US.exec(text);
+  if (workday) text = `${workday[2].trim()}, ${workday[1]}`;
+  // feeds sometimes send "annapolis, Maryland"
+  return text.split(",").map((part) => part.trim().replace(/^[a-z]/, (letter) => letter.toUpperCase())).filter(Boolean).join(", ");
+}
+
+export function placeLabel(location) {
+  const seen = new Set();
+  const places = [];
+  for (const raw of String(location || "").split(";")) {
+    const place = tidyPlace(raw);
+    if (place && !seen.has(place.toLowerCase())) {
+      seen.add(place.toLowerCase());
+      places.push(place);
+    }
+  }
+  return places.join("; ");
+}
+
 // open items on top, soonest first, then the past newest first
 export function companyTimeline(company, { interviews = [], reminders = [], now = Date.now() } = {}) {
   const postings = company.postings || [];
