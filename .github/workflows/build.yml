@@ -42,8 +42,30 @@ jobs:
           pip install './[test]'
           pytest -q
 
+  # the compose file and k8s base are what other people run
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: compose stack comes up
+        env:
+          JOBSEER_IMAGE: jobseer:ci
+        run: |
+          printf 'POSTGRES_PASSWORD=ci-db\nJOBSCOUT_AUTH=password\nJOBSCOUT_PASSWORD=ci-ui\n' > .env
+          docker compose up -d --build --wait dashboard
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/v1/jobs)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -u x:ci-ui http://127.0.0.1:8080/api/v1/jobs)" = 200
+          docker compose run --rm --no-deps dashboard selftest
+      - if: failure()
+        run: docker compose logs
+      - name: k8s base renders and validates
+        run: |
+          cp deploy/k8s/jobseer.env.example deploy/k8s/jobseer.env
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          kubectl kustomize deploy/k8s | ./kubeconform -strict -summary -
+
   image:
-    needs: test
+    needs: [test, deploy]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -51,6 +73,7 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -83,7 +106,7 @@ jobs:
         with:
           context: .
           push: true
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
