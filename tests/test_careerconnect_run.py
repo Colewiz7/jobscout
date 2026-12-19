@@ -310,10 +310,18 @@ def test_release_held_returns_jobs_that_pass_the_current_filters(conn, monkeypat
         assert cur.fetchone()["quiet"]          # released, never pushed
 
 
-def test_no_ntfy_at_all_is_a_clean_run_that_pushes_nothing(conn, run):
+def test_no_ntfy_at_all_still_scores_and_pushes_nothing(conn, run):
     assert run(FakeBucket({INBOX + "a.eml": FIXTURE}), ntfy=(None, None)) == 0
     assert run.pushed == []
-    assert database.pending(conn)
+    with conn.cursor() as cur:
+        cur.execute("select count(*) as n from postings where source = 'careerconnect' and score is not null")
+        assert cur.fetchone()["n"] > 0
+
+
+def test_turning_ntfy_on_later_does_not_push_the_backlog(conn, run):
+    assert run(FakeBucket({INBOX + "a.eml": FIXTURE}), ntfy=(None, None)) == 0
+    assert run(FakeBucket({})) == 0
+    assert run.pushed == []
 
 
 def test_half_an_ntfy_setup_still_fails_the_run(conn, run):
