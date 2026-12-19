@@ -241,14 +241,6 @@ def _run(args, settings, drains, stats) -> int:
                 log.info("no new matches")
                 return 0
 
-            # no ntfy at all is a choice, half of one is a mistake
-            if not base and not topic:
-                log.info("ntfy not set up; %d matches are in the dashboard only", len(pending))
-                return 0
-            if not base or not topic:
-                log.error("NTFY_URL/NTFY_TOPIC not set; %d matches unsent", len(pending))
-                return 4
-
             ranked = filters.rank(pending, config)
             if len(ranked) < len(pending):
                 log.info("%d rows collapsed to %d jobs", len(pending), len(ranked))
@@ -279,6 +271,17 @@ def _run(args, settings, drains, stats) -> int:
                     "%d below the score floor, %d older than %d days, neither sent",
                     dropped, stale, config.notify_queue_days,
                 )
+
+            # no ntfy at all is a choice, half of one is a mistake
+            if not base and not topic:
+                # count these as sent so turning ntfy on later
+                # doesnt push the whole backlog at once
+                database.mark_notified(conn, [key for row in fresh for key in row.get("duplicate_keys", [row["dedupe_key"]])])
+                log.info("ntfy not set up; %d matches are in the dashboard only", len(fresh))
+                return 0
+            if not base or not topic:
+                log.error("NTFY_URL/NTFY_TOPIC not set; %d matches unsent", len(fresh))
+                return 4
 
             sending = fresh[: config.max_notify_per_run]
             held = fresh[config.max_notify_per_run :]
