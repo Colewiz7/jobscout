@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/postgres-CloudNativePG-336791?style=flat-square&logo=postgresql&logoColor=white" alt="Postgres">
-  <img src="https://img.shields.io/github/license/Colewiz7/jobscout?style=flat-square&color=e09274" alt="MIT license">
+  <img src="https://img.shields.io/github/license/Colewiz7/jobseer?style=flat-square&color=e09274" alt="MIT license">
 </p>
 
 <p align="center">
@@ -62,7 +62,7 @@ make test
 ```
 
 > [!NOTE]
-> The repo is still called jobscout. The scout is the part that runs on a schedule and JobSeer is the dashboard you actually look at.
+> The Python package and the CLI are still called jobscout. The scout is the part that runs on a schedule and JobSeer is the dashboard you actually look at.
 
 ## How it runs
 
